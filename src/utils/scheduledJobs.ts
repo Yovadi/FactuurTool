@@ -16,6 +16,8 @@ export interface ScheduledJob {
   next_run_at: string | null;
   is_enabled: boolean;
   created_at: string;
+  last_run_status?: 'ok' | 'error' | null;
+  last_error?: string | null;
 }
 
 export const checkAndRunScheduledJobs = async (options?: { skip?: Set<string>; strict?: boolean }): Promise<string[]> => {
@@ -59,6 +61,7 @@ export const checkAndRunScheduledJobs = async (options?: { skip?: Set<string>; s
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Een nachttaak is mislukt.';
       failures.push(`${job.job_type}: ${message}`);
+      await recordJobFailure(job, message);
     }
   }
 
@@ -82,10 +85,26 @@ async function claimScheduledJob(job: ScheduledJob): Promise<boolean> {
   return !!data;
 }
 
+async function recordJobFailure(job: ScheduledJob, message: string) {
+  await supabase
+    .from('scheduled_jobs')
+    .update({
+      last_run_at: new Date().toISOString(),
+      last_run_status: 'error',
+      last_error: message.slice(0, 500),
+    })
+    .eq('id', job.id);
+}
+
 async function advanceJobToNextMonth(job: ScheduledJob) {
   await supabase
     .from('scheduled_jobs')
-    .update({ last_run_at: new Date().toISOString(), next_run_at: amsterdamNextMonthStart().toISOString() })
+    .update({
+      last_run_at: new Date().toISOString(),
+      next_run_at: amsterdamNextMonthStart().toISOString(),
+      last_run_status: 'ok',
+      last_error: null,
+    })
     .eq('id', job.id);
 }
 
@@ -94,7 +113,12 @@ async function advanceJobNextRun(job: ScheduledJob, intervalHours: number) {
   next.setHours(next.getHours() + intervalHours);
   await supabase
     .from('scheduled_jobs')
-    .update({ last_run_at: new Date().toISOString(), next_run_at: next.toISOString() })
+    .update({
+      last_run_at: new Date().toISOString(),
+      next_run_at: next.toISOString(),
+      last_run_status: 'ok',
+      last_error: null,
+    })
     .eq('id', job.id);
 }
 
@@ -305,7 +329,12 @@ const applyRentIndexation = async (job: ScheduledJob) => {
 
     await supabase
       .from('scheduled_jobs')
-      .update({ last_run_at: new Date().toISOString(), next_run_at: nextYear.toISOString() })
+      .update({
+        last_run_at: new Date().toISOString(),
+        next_run_at: nextYear.toISOString(),
+        last_run_status: 'ok',
+        last_error: null,
+      })
       .eq('id', job.id);
   } catch (error) {
     console.error('Error applying rent indexation:', error);

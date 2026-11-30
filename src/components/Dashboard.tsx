@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { AlertCircle, Calendar, Clock, FileText, DollarSign, CheckCircle, Check, XCircle, AlertTriangle, Home, ChevronDown, ChevronUp, ArrowRight } from 'lucide-react';
 import { SkeletonDashboard } from './SkeletonLoader';
+import { NightJobStatusPanel } from './NightJobStatusPanel';
 import { createAdminNotification } from '../utils/notificationHelper';
 import { useUnbilledItems } from './UnbilledItemsReminder';
 import { addBusinessDays, businessMonth, businessMonthRange } from '../utils/businessClock';
@@ -119,9 +120,10 @@ type Lease = {
 type DashboardProps = {
   onNavigateToDebtors?: (subTab: 'te-factureren' | 'outstanding') => void;
   onNavigateToInvoicing?: (month: string) => void;
+  onNavigateToAutomations?: () => void;
 };
 
-export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing }: DashboardProps) {
+export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNavigateToAutomations }: DashboardProps) {
   const [stats, setStats] = useState<DashboardStats>({
     revenueThisMonth: 0,
     revenuePreviousMonth: 0,
@@ -455,6 +457,8 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing }: Dashbo
           <span>Zaalopbrengst <span className="text-gray-200 font-medium">{euro(bookingIncomeTotal)}</span> · vorige maand {euro(bookingIncomePreviousTotal)}{stats.bookingIncomeExternal > 0 ? ` · huurders ${euro(stats.bookingIncomeInternal)} · extern ${euro(stats.bookingIncomeExternal)}` : bookingIncomeTotal > 0 ? ' · allemaal van huurders' : ''}</span>
         </div>
       </section>
+
+      <NightJobStatusPanel onNavigateToAutomations={onNavigateToAutomations} />
 
       <div className={`grid grid-cols-1 gap-6 mb-6 items-start ${pendingBookings.length > 0 ? 'lg:grid-cols-2' : ''}`}>
       {pendingBookings.length > 0 ? (

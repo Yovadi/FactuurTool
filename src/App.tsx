@@ -54,6 +54,7 @@ function App() {
   const [prefilledInvoiceData, setPrefilledInvoiceData] = useState<PrefilledInvoiceData | null>(null);
   const [debiteurenInitialTab, setDebiteurenInitialTab] = useState<'te-factureren' | 'borg' | 'outstanding' | 'log' | undefined>(undefined);
   const [debiteurenFocusMonth, setDebiteurenFocusMonth] = useState<string | undefined>(undefined);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'app' | 'integrations' | 'automatiseringen' | undefined>(undefined);
   const [appVersion, setAppVersion] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
@@ -725,6 +726,9 @@ function App() {
                   setDebiteurenInitialTab('te-factureren');
                   setDebiteurenFocusMonth(month);
                   switchTab('financial-debtors');
+                }} onNavigateToAutomations={() => {
+                  setSettingsInitialTab('automatiseringen');
+                  switchTab('settings');
                 }} />}
               </div>
               <div className="h-full" style={tabStyle('tenants')}>
@@ -785,7 +789,12 @@ function App() {
                 {visitedTabs.has('verhuurder') && <VerhuurderTabs />}
               </div>
               <div className="h-full" style={tabStyle('settings')}>
-                {visitedTabs.has('settings') && <InstellingenTabs />}
+                {visitedTabs.has('settings') && (
+                  <InstellingenTabs
+                    initialTab={settingsInitialTab}
+                    onInitialTabConsumed={() => setSettingsInitialTab(undefined)}
+                  />
+                )}
               </div>
             </Suspense>
           </main>
