@@ -887,22 +887,23 @@
         }
 
         .day-column.multi-room-day {
+            position: relative;
             overflow: visible;
         }
 
         .time-cell.room-lane {
             position: relative;
-            overflow: visible;
         }
 
         .time-cell.has-booking {
             cursor: default;
         }
 
+        /* Multi-room blocks sit on the day column (like single-column), not inside .past cells */
         .booking-block.room-lane-block {
-            left: 1px;
-            right: 1px;
-            z-index: 5;
+            right: auto;
+            z-index: 6;
+            pointer-events: auto;
         }
 
         .week-grid.multi-room {
@@ -2785,12 +2786,21 @@
             return Math.max(0, Math.min(timeSlots.length - 1, Math.floor(minutesSinceStart / 30)));
         }
 
+        // Occupancy / placement use floored 30-min slots (not raw :15/:45 wall times)
+        function getBookingSlotRange(booking) {
+            const startIdx = getSlotIndex(booking.start_time);
+            const endIdx = Math.max(getSlotIndex(booking.end_time), startIdx + 1);
+            return { startIdx, endIdx };
+        }
+
         function getBookingHeight(booking) {
-            const startTime = normalizeTime(booking.start_time);
-            const endTime = normalizeTime(booking.end_time);
-            const startIdx = getSlotIndex(startTime);
-            const endIdx = getSlotIndex(endTime);
-            return Math.max(1, endIdx - startIdx);
+            const { startIdx, endIdx } = getBookingSlotRange(booking);
+            return endIdx - startIdx;
+        }
+
+        function isSlotOccupiedByBooking(slotIdx, booking) {
+            const { startIdx, endIdx } = getBookingSlotRange(booking);
+            return slotIdx >= startIdx && slotIdx < endIdx;
         }
 
         // Toast notification
@@ -3239,8 +3249,8 @@
             return bookingSpaceId === roomId;
         }
 
-        function createBookingBlockElement(booking, { absoluteTop = true } = {}) {
-            const startIdx = getSlotIndex(booking.start_time);
+        function createBookingBlockElement(booking, { laneIndex = null, laneCount = null } = {}) {
+            const { startIdx } = getBookingSlotRange(booking);
             const bookingHeightSlots = getBookingHeight(booking);
             const height = bookingHeightSlots * CELL_HEIGHT - 2;
             const colors = getTenantColor(booking.tenant_id || booking.external_customer_id);
@@ -3262,17 +3272,18 @@
 
             const block = document.createElement('div');
             let blockClass = 'booking-block';
-            if (!absoluteTop) blockClass += ' room-lane-block';
+            if (laneIndex != null && laneCount > 0) blockClass += ' room-lane-block';
             if (isCompleted) blockClass += ' completed-booking';
             else if (isPending) blockClass += ' pending-booking';
             else if (isPastBooking) blockClass += ' past-booking';
             block.className = blockClass;
-            if (absoluteTop) {
-                block.style.top = `${startIdx * CELL_HEIGHT + 1}px`;
-            } else {
-                block.style.top = '1px';
-            }
+            block.style.top = `${startIdx * CELL_HEIGHT + 1}px`;
             block.style.height = `${height}px`;
+            if (laneIndex != null && laneCount > 0) {
+                const pct = 100 / laneCount;
+                block.style.left = `calc(${laneIndex * pct}% + 1px)`;
+                block.style.width = `calc(${pct}% - 2px)`;
+            }
             block.style.backgroundColor = colors.bg;
             block.style.borderLeftColor = colors.border;
             block.style.color = colors.text;
@@ -3290,13 +3301,16 @@
                 ${canDelete ? '<button class="delete-booking-btn" onclick="deleteBooking(event, \'' + booking.id + '\')" title="Annuleren">×</button>' : ''}
             `;
 
+            block.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (e.target.closest('.delete-booking-btn')) return;
+                if (canDelete) {
+                    openEditBookingModal(booking.id);
+                }
+            });
             if (canDelete) {
                 block.style.cursor = 'pointer';
                 block.title = 'Klik om te wijzigen';
-                block.addEventListener('click', (e) => {
-                    if (e.target.closest('.delete-booking-btn')) return;
-                    openEditBookingModal(booking.id);
-                });
             }
 
             return block;
@@ -3383,25 +3397,21 @@
 
                 if (multiRoom) {
                     dayColumn.classList.add('multi-room-day');
-                    timeSlots.forEach(time => {
+                    const roomCount = visibleRooms.length;
+
+                    timeSlots.forEach((time, slotIdx) => {
                         const row = document.createElement('div');
                         row.className = 'time-row';
                         row.style.height = `${CELL_HEIGHT}px`;
                         const hour = parseInt(time.split(':')[0], 10);
                         const isWorkHours = hour >= 8 && hour < 17;
                         const isWholeHour = time.endsWith(':00');
-                        const timeNorm = normalizeTime(time);
 
                         visibleRooms.forEach(room => {
                             const roomBookings = weekBookings.filter(b =>
                                 b.booking_date === dateStr && bookingMatchesRoom(b, room.id)
                             );
-                            const occupied = roomBookings.some(b =>
-                                timeNorm >= normalizeTime(b.start_time) && timeNorm < normalizeTime(b.end_time)
-                            );
-                            const startBooking = roomBookings.find(b =>
-                                getSlotIndex(b.start_time) === timeSlots.indexOf(time)
-                            );
+                            const occupied = roomBookings.some(b => isSlotOccupiedByBooking(slotIdx, b));
 
                             const cell = document.createElement('div');
                             cell.className = `time-cell room-lane ${isWorkHours ? 'work-hours' : 'outside-hours'} ${cellPast ? 'past' : ''} ${occupied ? 'has-booking' : ''}`;
@@ -3413,10 +3423,6 @@
                                 cell.style.borderBottom = '1px solid rgba(255, 255, 255, 0.14)';
                             }
 
-                            if (startBooking) {
-                                cell.appendChild(createBookingBlockElement(startBooking, { absoluteTop: false }));
-                            }
-
                             if (!cellPast && !occupied) {
                                 cell.addEventListener('click', () => handleCellClick(dateStr, time, room.id));
                             }
@@ -3426,22 +3432,31 @@
 
                         dayColumn.appendChild(row);
                     });
+
+                    // Draw blocks on the day column (lane layer), not inside .past cells
+                    visibleRooms.forEach((room, roomIdx) => {
+                        weekBookings
+                            .filter(b => b.booking_date === dateStr && bookingMatchesRoom(b, room.id))
+                            .forEach(booking => {
+                                dayColumn.appendChild(createBookingBlockElement(booking, {
+                                    laneIndex: roomIdx,
+                                    laneCount: roomCount,
+                                }));
+                            });
+                    });
                 } else {
                     const filterRoomId = visibleRooms[0]?.id || selectedRoomFilterId || null;
                     const dayRoomBookings = weekBookings.filter(b =>
                         b.booking_date === dateStr && bookingMatchesRoom(b, filterRoomId)
                     );
 
-                    timeSlots.forEach(time => {
+                    timeSlots.forEach((time, slotIdx) => {
                         const cell = document.createElement('div');
                         const hour = parseInt(time.split(':')[0], 10);
                         const isWorkHours = hour >= 8 && hour < 17;
                         const isWholeHour = time.endsWith(':00');
-                        const timeNorm = normalizeTime(time);
                         const occupied = filterRoomId
-                            ? dayRoomBookings.some(b =>
-                                timeNorm >= normalizeTime(b.start_time) && timeNorm < normalizeTime(b.end_time)
-                            )
+                            ? dayRoomBookings.some(b => isSlotOccupiedByBooking(slotIdx, b))
                             : false;
 
                         cell.className = `time-cell ${isWorkHours ? 'work-hours' : 'outside-hours'} ${cellPast ? 'past' : ''} ${occupied ? 'has-booking' : ''}`;
@@ -3461,7 +3476,7 @@
                     });
 
                     dayRoomBookings.forEach(booking => {
-                        dayColumn.appendChild(createBookingBlockElement(booking, { absoluteTop: true }));
+                        dayColumn.appendChild(createBookingBlockElement(booking));
                     });
                 }
 
