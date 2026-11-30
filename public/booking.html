@@ -2777,7 +2777,7 @@
             return time.substring(0, 5);
         }
 
-        // Start placement: floor to grid; clamp into visible slots
+        // Floor to grid for generic time→index (scroll helpers, etc.)
         function getSlotIndex(time) {
             const normalized = normalizeTime(time);
             const idx = timeSlots.indexOf(normalized);
@@ -2787,37 +2787,39 @@
             return Math.max(0, Math.min(timeSlots.length - 1, Math.floor(minutesSinceStart / 30)));
         }
 
-        // Exclusive end index may equal timeSlots.length (e.g. 22:00) so the last cell stays covered
-        function getExclusiveEndSlotIndex(time) {
-            const normalized = normalizeTime(time);
-            const exact = timeSlots.indexOf(normalized);
-            if (exact !== -1) return exact;
-            const [h, m] = normalized.split(':').map(Number);
-            const minutesSinceStart = (h - 6) * 60 + m;
-            return Math.max(0, Math.min(timeSlots.length, Math.ceil(minutesSinceStart / 30)));
-        }
-
-        function getBookingSlotRange(booking) {
-            const startIdx = getSlotIndex(booking.start_time);
-            const endIdx = Math.max(getExclusiveEndSlotIndex(booking.end_time), startIdx + 1);
-            return { startIdx, endIdx };
-        }
-
-        function getBookingHeight(booking) {
-            const { startIdx, endIdx } = getBookingSlotRange(booking);
-            return endIdx - startIdx;
-        }
-
-        // Match staff BookingCalendar: wall-clock slot start vs booking start/end
+        // Staff-style occupancy: slot start is inside [booking.start, booking.end)
+        // 21:30 is covered when end is 22:00; 10:00 is NOT shared by 09:15–10:15 and 10:15–11:15
         function isSlotOccupiedByBooking(slotTime, booking) {
             const time = normalizeTime(slotTime);
             const start = normalizeTime(booking.start_time);
             const end = normalizeTime(booking.end_time);
-            if (time >= start && time < end) return true;
-            // Also cover floored start slot for :15/:45 starts (drawn earlier than wall-clock)
+            return time >= start && time < end;
+        }
+
+        // Block geometry covers exactly the occupied wall-clock slots (no ceil into the next booking)
+        function getBookingSlotRange(booking) {
+            const start = normalizeTime(booking.start_time);
+            const end = normalizeTime(booking.end_time);
+            let first = -1;
+            let last = -1;
+            for (let i = 0; i < timeSlots.length; i++) {
+                const t = timeSlots[i];
+                if (t >= start && t < end) {
+                    if (first === -1) first = i;
+                    last = i;
+                }
+            }
+            if (first === -1) {
+                // No grid slot start falls inside the booking (very short / off-grid) — fall back
+                const fallback = getSlotIndex(start);
+                return { startIdx: fallback, endIdx: fallback + 1 };
+            }
+            return { startIdx: first, endIdx: last + 1 };
+        }
+
+        function getBookingHeight(booking) {
             const { startIdx, endIdx } = getBookingSlotRange(booking);
-            const slotIdx = timeSlots.indexOf(time);
-            return slotIdx >= startIdx && slotIdx < endIdx;
+            return Math.max(1, endIdx - startIdx);
         }
 
         // Toast notification
