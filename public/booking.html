@@ -2799,6 +2799,31 @@
             }
         }
 
+        /** Create / update / cancel via Edge Function (server price + ownership). */
+        async function callBookingMutate(action, payload) {
+            const { data: sessionData } = await sb.auth.getSession();
+            const token = sessionData?.session?.access_token;
+            if (!token || bookerRoleFromToken(token) !== 'booker') {
+                throw new Error('Sessie verlopen. Log opnieuw in met je pincode.');
+            }
+            const response = await fetch(SUPABASE_URL + '/functions/v1/booking-mutate', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    apikey: SUPABASE_ANON_KEY,
+                    Authorization: 'Bearer ' + token
+                },
+                body: JSON.stringify({ action, ...payload })
+            });
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const err = new Error(body.error || 'Boeking mislukt');
+                err.status = response.status;
+                throw err;
+            }
+            return body;
+        }
+
         // Time slots from 6:00 to 21:30 in 30-minute intervals (32 slots total)
         const timeSlots = [];
         for (let i = 0; i < 32; i++) {
@@ -4163,12 +4188,12 @@
             const selectedRoom = meetingRooms.find(r => r.id === roomId);
             if (!selectedRoom) return;
 
+            // Client quote is display-only; server recalculates and stores the real amount.
             const quote = quoteMeetingPrice(selectedRoom, totalMinutes);
             if (!quote) {
                 showToast('Voor deze zaal is geen tarief ingesteld. Boeken kan pas als dat tarief er is.', 'error');
                 return;
             }
-            const { rateType, appliedRate, totalHours, hourly, discountPercentage, discountAmount, finalAmount } = quote;
 
             if (await hasRoomOverlap(roomId, bookingDate, startTime, endTime, isEdit ? editingBookingId : null)) {
                 if (isEdit) {
@@ -4197,83 +4222,49 @@
                 return;
             }
 
-            const scheduleAndPrice = {
+            const schedulePayload = {
                 space_id: roomId,
                 booking_date: bookingDate,
                 start_time: startTime,
-                end_time: endTime,
-                hourly_rate: hourly,
-                total_hours: totalHours,
-                total_amount: finalAmount,
-                discount_percentage: discountPercentage,
-                discount_amount: discountAmount,
-                rate_type: rateType,
-                applied_rate: appliedRate
+                end_time: endTime
             };
 
-            if (isEdit) {
-                let updateQuery = sb
-                    .from('meeting_room_bookings')
-                    .update(scheduleAndPrice)
-                    .eq('id', editingBookingId)
-                    .in('status', ['pending', 'confirmed']);
-                updateQuery = ownBookingFilter(updateQuery);
-
-                const { data: updatedRows, error } = await updateQuery.select('id');
-                if (error) {
-                    console.error('Error updating booking:', error);
-                    const overlap = /al geboekt|overlap|exclusion/i.test(error.message || '');
-                    showToast(
-                        overlap
-                            ? 'Dit tijdslot is al bezet. Kies een andere tijd of zaal.'
-                            : 'Er is een fout opgetreden bij het wijzigen van de boeking',
-                        'error'
-                    );
-                    return;
-                }
-                if (!updatedRows || updatedRows.length === 0) {
-                    showToast('Deze boeking kun je niet wijzigen', 'error');
+            try {
+                if (isEdit) {
+                    await callBookingMutate('update', {
+                        booking_id: editingBookingId,
+                        ...schedulePayload
+                    });
+                    offerBookingIcs({
+                        space_id: roomId,
+                        booking_date: bookingDate,
+                        start_time: startTime,
+                        end_time: endTime,
+                        office_spaces: selectedRoom,
+                    }, 'Boeking succesvol gewijzigd — agenda-bestand (.ics) gedownload');
+                    closeBookingModal();
+                    await loadData();
+                    const listViewEl = document.getElementById('listView');
+                    if (listViewEl && listViewEl.classList.contains('active')) {
+                        loadBookingsList();
+                    }
                     return;
                 }
 
+                await callBookingMutate('create', schedulePayload);
                 offerBookingIcs({
                     space_id: roomId,
                     booking_date: bookingDate,
                     start_time: startTime,
                     end_time: endTime,
                     office_spaces: selectedRoom,
-                }, 'Boeking succesvol gewijzigd — agenda-bestand (.ics) gedownload');
+                }, 'Boeking succesvol aangemaakt — agenda-bestand (.ics) gedownload');
                 closeBookingModal();
                 await loadData();
-                const listViewEl = document.getElementById('listView');
-                if (listViewEl && listViewEl.classList.contains('active')) {
-                    loadBookingsList();
-                }
-                return;
-            }
-
-            const bookingData = {
-                ...scheduleAndPrice,
-                status: 'pending',
-                booking_type: authenticatedUser.userType,
-                tenant_id: null,
-                external_customer_id: null
-            };
-
-            if (authenticatedUser.userType === 'tenant') {
-                bookingData.tenant_id = authenticatedUser.id;
-                bookingData.external_customer_id = null;
-            } else {
-                bookingData.tenant_id = null;
-                bookingData.external_customer_id = authenticatedUser.id;
-            }
-
-            const { error } = await sb.from('meeting_room_bookings').insert(bookingData);
-
-            if (error) {
-                console.error('Error creating booking:', error);
-                const overlap = /al geboekt|overlap|exclusion/i.test(error.message || '');
-                if (overlap && confirm('Dit tijdslot is al bezet. Op de wachtlijst zetten?')) {
+            } catch (error) {
+                console.error('Booking mutate error:', error);
+                const overlap = error.status === 409 || /al bezet|al geboekt|overlap/i.test(error.message || '');
+                if (!isEdit && overlap && confirm('Dit tijdslot is al bezet. Op de wachtlijst zetten?')) {
                     const wait = await sb.from('booking_waiting_list').insert({
                         space_id: roomId,
                         tenant_id: authenticatedUser.userType === 'tenant' ? authenticatedUser.id : null,
@@ -4291,19 +4282,15 @@
                     }
                     return;
                 }
-                showToast(overlap ? 'Dit tijdslot is al bezet' : 'Er is een fout opgetreden bij het aanmaken van de boeking', 'error');
-                return;
+                showToast(
+                    overlap
+                        ? (isEdit ? 'Dit tijdslot is al bezet. Kies een andere tijd of zaal.' : 'Dit tijdslot is al bezet')
+                        : (error.message || (isEdit
+                            ? 'Er is een fout opgetreden bij het wijzigen van de boeking'
+                            : 'Er is een fout opgetreden bij het aanmaken van de boeking')),
+                    'error'
+                );
             }
-
-            offerBookingIcs({
-                space_id: roomId,
-                booking_date: bookingDate,
-                start_time: startTime,
-                end_time: endTime,
-                office_spaces: selectedRoom,
-            }, 'Boeking succesvol aangemaakt — agenda-bestand (.ics) gedownload');
-            closeBookingModal();
-            await loadData();
         }
 
         // Recurring bookings
@@ -4357,25 +4344,12 @@
             }
 
             try {
-                let query = sb
-                    .from('meeting_room_bookings')
-                    .update({ status: 'cancelled' })
-                    .eq('id', bookingId)
-                    .in('status', ['pending', 'confirmed']);
-                query = ownBookingFilter(query);
-                const { data, error } = await query.select('id');
-
-                if (error) throw error;
-                if (!data || data.length === 0) {
-                    showToast('Deze boeking kun je niet annuleren', 'error');
-                    return;
-                }
-
+                await callBookingMutate('cancel', { booking_id: bookingId });
                 showToast('Boeking succesvol geannuleerd', 'success');
                 await loadData();
             } catch (error) {
                 console.error('Error deleting booking:', error);
-                showToast('Fout bij annuleren van boeking: ' + error.message, 'error');
+                showToast('Fout bij annuleren van boeking: ' + (error.message || 'onbekende fout'), 'error');
             }
         }
 
@@ -4774,20 +4748,7 @@
 
         async function cancelBooking(bookingId) {
             try {
-                let query = sb
-                    .from('meeting_room_bookings')
-                    .update({ status: 'cancelled' })
-                    .eq('id', bookingId)
-                    .in('status', ['pending', 'confirmed']);
-                query = ownBookingFilter(query);
-                const { data, error } = await query.select('id');
-
-                if (error) throw error;
-                if (!data || data.length === 0) {
-                    showToast('Deze boeking kun je niet annuleren', 'error');
-                    return;
-                }
-
+                await callBookingMutate('cancel', { booking_id: bookingId });
                 showToast('Boeking succesvol geannuleerd', 'success');
                 loadBookingsList();
                 if (document.getElementById('calendarView').style.display !== 'none') {
@@ -4795,7 +4756,7 @@
                 }
             } catch (error) {
                 console.error('Error canceling booking:', error);
-                showToast('Fout bij annuleren van boeking', 'error');
+                showToast(error.message || 'Fout bij annuleren van boeking', 'error');
             }
         }
 
