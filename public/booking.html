@@ -1197,6 +1197,63 @@
             max-height: calc(90vh - 9rem);
         }
 
+        .booking-quote-box {
+            margin-top: 1rem;
+            padding: 0.875rem 1rem;
+            background-color: rgba(59, 130, 246, 0.1);
+            border: 1px solid rgba(59, 130, 246, 0.22);
+            border-radius: 0.5rem;
+            color: #93C5FD;
+            font-size: 0.875rem;
+        }
+
+        .booking-quote-box.is-error {
+            background-color: rgba(239, 68, 68, 0.1);
+            border-color: rgba(239, 68, 68, 0.25);
+            color: #FCA5A5;
+        }
+
+        .booking-quote-duration {
+            margin-bottom: 0.65rem;
+        }
+
+        .price-breakdown {
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+            border-top: 1px solid rgba(147, 197, 253, 0.25);
+            padding-top: 0.65rem;
+        }
+
+        .price-breakdown-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 1rem;
+            font-size: 0.8125rem;
+            color: #BFDBFE;
+        }
+
+        .price-breakdown-row .muted {
+            color: #93C5FD;
+            opacity: 0.85;
+        }
+
+        .price-breakdown-row.total {
+            margin-top: 0.25rem;
+            padding-top: 0.45rem;
+            border-top: 1px solid rgba(147, 197, 253, 0.2);
+            color: #E0F2FE;
+            font-weight: 700;
+            font-size: 0.9375rem;
+        }
+
+        .price-breakdown-note {
+            margin-top: 0.35rem;
+            font-size: 0.75rem;
+            color: #93C5FD;
+            opacity: 0.9;
+        }
+
         .info-box {
             background-color: rgba(255, 255, 255, 0.03);
             border: 1px solid rgba(255, 255, 255, 0.06);
@@ -2553,7 +2610,7 @@
                         <label class="form-label required">Vergaderruimte</label>
                         <select id="roomSelect" class="form-select" required></select>
                     </div>
-                    <div id="bookingDurationInfo" style="margin-top: 1rem; padding: 0.75rem; background-color: rgba(59, 130, 246, 0.1); border-radius: 0.375rem; color: #93C5FD; font-size: 0.875rem;"></div>
+                    <div id="bookingDurationInfo" class="booking-quote-box" style="display: none;"></div>
                 </div>
                 <div class="modal-actions">
                     <button type="button" class="btn btn-secondary" onclick="closeBookingModal()">Sluiten</button>
@@ -3723,6 +3780,32 @@
             return `${String(hour).padStart(2, '0')}:${String(roundedMinute).padStart(2, '0')}`;
         }
 
+        // Same optimal-package logic as staff BookingCalendar / MeetingRoomBookings
+        function calculateOptimalRate(totalHours, hourlyRate, halfDayRate, fullDayRate) {
+            const hourlyTotal = totalHours * hourlyRate;
+
+            if (totalHours >= 8 && fullDayRate && fullDayRate < hourlyTotal) {
+                return { rateType: 'full_day', appliedRate: fullDayRate, totalAmount: fullDayRate };
+            }
+
+            if (totalHours >= 4 && halfDayRate && halfDayRate < hourlyTotal) {
+                if (fullDayRate && totalHours >= 8 && fullDayRate < halfDayRate) {
+                    return { rateType: 'full_day', appliedRate: fullDayRate, totalAmount: fullDayRate };
+                }
+                return { rateType: 'half_day', appliedRate: halfDayRate, totalAmount: halfDayRate };
+            }
+
+            return { rateType: 'hourly', appliedRate: hourlyRate, totalAmount: hourlyTotal };
+        }
+
+        function getRateTypeLabel(rateType) {
+            switch (rateType) {
+                case 'full_day': return 'Hele dag';
+                case 'half_day': return 'Dagdeel';
+                default: return 'Uurtarief';
+            }
+        }
+
         function quoteMeetingPrice(room, totalMinutes) {
             if (!room || totalMinutes < 60) return null;
             const hourly = Number(room.hourly_rate);
@@ -3730,30 +3813,30 @@
             const totalHours = totalMinutes / 60;
             const half = Number(room.half_day_rate);
             const full = Number(room.full_day_rate);
-            let rateType, appliedRate, totalAmount;
-            if (totalHours >= 8) {
-                rateType = 'full_day';
-                appliedRate = Number.isFinite(full) && full > 0 ? full : hourly * 8;
-                totalAmount = appliedRate;
-            } else if (totalHours >= 4) {
-                rateType = 'half_day';
-                appliedRate = Number.isFinite(half) && half > 0 ? half : hourly * 4;
-                totalAmount = appliedRate;
-            } else {
-                rateType = 'hourly';
-                appliedRate = hourly;
-                totalAmount = totalHours * hourly;
-            }
+            const halfDayRate = Number.isFinite(half) && half > 0 ? half : undefined;
+            const fullDayRate = Number.isFinite(full) && full > 0 ? full : undefined;
+            const { rateType, appliedRate, totalAmount } = calculateOptimalRate(
+                totalHours,
+                hourly,
+                halfDayRate,
+                fullDayRate
+            );
             const discountPercentage = parseFloat(authenticatedUser && authenticatedUser.meeting_discount_percentage) || 0;
             const discountAmount = (totalAmount * discountPercentage) / 100;
+            const hourlyTotal = totalHours * hourly;
             return {
                 rateType,
                 appliedRate,
                 totalHours,
                 hourly,
+                halfDayRate: halfDayRate || null,
+                fullDayRate: fullDayRate || null,
+                hourlyTotal,
+                grossAmount: totalAmount,
                 discountPercentage,
                 discountAmount,
-                finalAmount: totalAmount - discountAmount
+                finalAmount: totalAmount - discountAmount,
+                isPackageBetter: rateType !== 'hourly' && totalAmount < hourlyTotal
             };
         }
 
@@ -3761,13 +3844,53 @@
             return new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(amount);
         }
 
-        // Calculate duration helper
+        function formatHoursLabel(totalHours) {
+            const hours = Math.floor(totalHours);
+            const minutes = Math.round((totalHours - hours) * 60);
+            let text = '';
+            if (hours > 0) text += `${hours} uur`;
+            if (minutes > 0) text += `${hours > 0 ? ' en ' : ''}${minutes} minuten`;
+            return text || '0 uur';
+        }
+
+        function renderPriceBreakdownHtml(quote) {
+            const rateLabel = getRateTypeLabel(quote.rateType);
+            const rateDetail = quote.rateType === 'hourly'
+                ? `${formatEuro(quote.hourly)} × ${quote.totalHours.toLocaleString('nl-NL', { maximumFractionDigits: 2 })} u`
+                : formatEuro(quote.appliedRate);
+            const rows = [
+                `<div class="price-breakdown-row"><span class="muted">Tarief</span><span>${rateLabel} (${rateDetail})</span></div>`,
+                `<div class="price-breakdown-row"><span class="muted">Subtotaal</span><span>${formatEuro(quote.grossAmount)}</span></div>`,
+            ];
+            if (quote.discountPercentage > 0) {
+                rows.push(
+                    `<div class="price-breakdown-row"><span class="muted">Korting (${quote.discountPercentage.toLocaleString('nl-NL')}%)</span><span>− ${formatEuro(quote.discountAmount)}</span></div>`
+                );
+            }
+            rows.push(
+                `<div class="price-breakdown-row total"><span>Totaal</span><span>${formatEuro(quote.finalAmount)}</span></div>`
+            );
+            const note = quote.isPackageBetter
+                ? `<div class="price-breakdown-note">Goedkoopste pakket toegepast (goedkoper dan ${formatEuro(quote.hourlyTotal)} op uurtarief).</div>`
+                : '';
+            return `<div class="price-breakdown">${rows.join('')}${note}</div>`;
+        }
+
+        function setBookingQuoteBox(html, isError = false) {
+            const el = document.getElementById('bookingDurationInfo');
+            el.innerHTML = html;
+            el.classList.toggle('is-error', !!isError);
+            el.style.display = 'block';
+        }
+
+        // Calculate duration + transparent price quote
         function calculateBookingDuration() {
             const startTime = document.getElementById('bookingStartTime').value;
             const endTime = document.getElementById('bookingEndTime').value;
+            const infoEl = document.getElementById('bookingDurationInfo');
 
             if (!startTime || !endTime) {
-                document.getElementById('bookingDurationInfo').style.display = 'none';
+                infoEl.style.display = 'none';
                 return;
             }
 
@@ -3776,38 +3899,36 @@
             const totalMinutes = (endHour * 60 + endMin) - (startHour * 60 + startMin);
 
             if (totalMinutes <= 0) {
-                document.getElementById('bookingDurationInfo').innerHTML = '<strong>⚠️ Eindtijd moet na starttijd liggen</strong>';
-                document.getElementById('bookingDurationInfo').style.display = 'block';
-                document.getElementById('bookingDurationInfo').style.backgroundColor = 'rgba(239, 68, 68, 0.1)';
-                document.getElementById('bookingDurationInfo').style.color = '#FCA5A5';
+                setBookingQuoteBox('<strong>Eindtijd moet na starttijd liggen</strong>', true);
                 return;
             }
 
             if (totalMinutes < 60) {
-                document.getElementById('bookingDurationInfo').innerHTML = '<strong>⚠️ Minimum boeking is 1 uur</strong>';
-                document.getElementById('bookingDurationInfo').style.display = 'block';
-                document.getElementById('bookingDurationInfo').style.backgroundColor = 'rgba(239, 68, 68, 0.1)';
-                document.getElementById('bookingDurationInfo').style.color = '#FCA5A5';
+                setBookingQuoteBox('<strong>Minimum boeking is 1 uur</strong>', true);
                 return;
             }
 
-            const hours = Math.floor(totalMinutes / 60);
-            const minutes = totalMinutes % 60;
-            let durationText = '';
-            if (hours > 0) durationText += `${hours} uur`;
-            if (minutes > 0) durationText += `${hours > 0 ? ' en ' : ''}${minutes} minuten`;
-
+            const durationText = formatHoursLabel(totalMinutes / 60);
             const room = meetingRooms.find(r => r.id === document.getElementById('roomSelect').value);
-            const quote = room ? quoteMeetingPrice(room, totalMinutes) : null;
-            const priceLine = !room
-                ? ''
-                : quote
-                    ? `<br><strong>Prijs: ${formatEuro(quote.finalAmount)}</strong>`
-                    : '<br><strong>Voor deze zaal is geen tarief ingesteld. Boeken kan pas als dat tarief er is.</strong>';
-            document.getElementById('bookingDurationInfo').innerHTML = `<strong>Duur:</strong> ${durationText}${priceLine}`;
-            document.getElementById('bookingDurationInfo').style.display = 'block';
-            document.getElementById('bookingDurationInfo').style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
-            document.getElementById('bookingDurationInfo').style.color = '#93C5FD';
+            if (!room) {
+                setBookingQuoteBox(`<div class="booking-quote-duration"><strong>Duur:</strong> ${durationText}</div>`);
+                return;
+            }
+
+            const quote = quoteMeetingPrice(room, totalMinutes);
+            if (!quote) {
+                setBookingQuoteBox(
+                    `<div class="booking-quote-duration"><strong>Duur:</strong> ${durationText}</div>` +
+                    '<strong>Voor deze zaal is geen tarief ingesteld. Boeken kan pas als dat tarief er is.</strong>',
+                    true
+                );
+                return;
+            }
+
+            setBookingQuoteBox(
+                `<div class="booking-quote-duration"><strong>Duur:</strong> ${durationText}</div>` +
+                renderPriceBreakdownHtml(quote)
+            );
         }
 
         function isOwnBookingRow(booking) {
