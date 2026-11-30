@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppInfo } from './AppInfo';
 import { Integrations } from './Integrations';
 import { Automatiseringen } from './Automatiseringen';
@@ -6,8 +6,20 @@ import { Settings, Plug, Zap } from 'lucide-react';
 
 type Tab = 'app' | 'integrations' | 'automatiseringen';
 
-export function InstellingenTabs() {
-  const [activeTab, setActiveTab] = useState<Tab>('app');
+type InstellingenTabsProps = {
+  initialTab?: Tab;
+  onInitialTabConsumed?: () => void;
+};
+
+export function InstellingenTabs({ initialTab, onInitialTabConsumed }: InstellingenTabsProps) {
+  const [activeTab, setActiveTab] = useState<Tab>(initialTab || 'app');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+      onInitialTabConsumed?.();
+    }
+  }, [initialTab]);
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'app', label: 'App Gegevens', icon: <Settings size={20} /> },

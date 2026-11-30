@@ -17,6 +17,8 @@ interface ScheduledJob {
   next_run_at: string | null;
   is_enabled: boolean;
   created_at: string;
+  last_run_status?: 'ok' | 'error' | null;
+  last_error?: string | null;
 }
 
 const JOB_META: Record<string, {
@@ -238,6 +240,14 @@ function JobCard({ job, onToggle, onRunNow, extraConfig, hideRunNow }: {
             <div className="bg-dark-800 rounded-lg px-4 py-3">
               <p className="text-xs text-gray-500 mb-1">Laatste uitvoering</p>
               <p className="text-sm text-gray-200 font-medium">{formatDateTime(job.last_run_at)}</p>
+              {job.last_run_status === 'ok' && (
+                <p className="text-xs text-green-400 mt-1">Gelukt</p>
+              )}
+              {job.last_run_status === 'error' && (
+                <p className="text-xs text-red-400 mt-1 truncate" title={job.last_error || undefined}>
+                  Mislukt{job.last_error ? `: ${job.last_error}` : ''}
+                </p>
+              )}
             </div>
             <div className="bg-dark-800 rounded-lg px-4 py-3">
               <p className="text-xs text-gray-500 mb-1">Volgende uitvoering</p>

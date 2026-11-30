@@ -6,9 +6,11 @@ import { Analytics } from './Analytics';
 type OverzichtTabsProps = {
   onNavigateToDebtors?: (subTab: 'te-factureren' | 'outstanding') => void;
   onNavigateToInvoicing?: (month: string) => void;
+  onNavigateToAutomations?: () => void;
+  isActive?: boolean;
 };
 
-export function OverzichtTabs({ onNavigateToDebtors, onNavigateToInvoicing }: OverzichtTabsProps) {
+export function OverzichtTabs({ onNavigateToDebtors, onNavigateToInvoicing, onNavigateToAutomations, isActive = true }: OverzichtTabsProps) {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'analytics'>('dashboard');
 
   return (
@@ -43,7 +45,14 @@ export function OverzichtTabs({ onNavigateToDebtors, onNavigateToInvoicing }: Ov
       </div>
 
       <div className="flex-1 min-h-0 overflow-hidden">
-        {activeTab === 'dashboard' && <Dashboard onNavigateToDebtors={onNavigateToDebtors} onNavigateToInvoicing={onNavigateToInvoicing} />}
+        {activeTab === 'dashboard' && (
+          <Dashboard
+            onNavigateToDebtors={onNavigateToDebtors}
+            onNavigateToInvoicing={onNavigateToInvoicing}
+            onNavigateToAutomations={onNavigateToAutomations}
+            isActive={isActive}
+          />
+        )}
         {activeTab === 'analytics' && <Analytics />}
       </div>
     </div>

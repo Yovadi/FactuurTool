@@ -54,6 +54,7 @@ function App() {
   const [prefilledInvoiceData, setPrefilledInvoiceData] = useState<PrefilledInvoiceData | null>(null);
   const [debiteurenInitialTab, setDebiteurenInitialTab] = useState<'te-factureren' | 'borg' | 'outstanding' | 'log' | undefined>(undefined);
   const [debiteurenFocusMonth, setDebiteurenFocusMonth] = useState<string | undefined>(undefined);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'app' | 'integrations' | 'automatiseringen' | undefined>(undefined);
   const [appVersion, setAppVersion] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
@@ -718,13 +719,16 @@ function App() {
           <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-dark-950 lg:mt-0 mt-0">
             <Suspense fallback={<LoadingFallback />}>
               <div className="h-full" style={tabStyle('dashboard')}>
-                {visitedTabs.has('dashboard') && <OverzichtTabs onNavigateToDebtors={(subTab) => {
+                {visitedTabs.has('dashboard') && <OverzichtTabs isActive={activeTab === 'dashboard'} onNavigateToDebtors={(subTab) => {
                   setDebiteurenInitialTab(subTab);
                   switchTab('financial-debtors');
                 }} onNavigateToInvoicing={(month) => {
                   setDebiteurenInitialTab('te-factureren');
                   setDebiteurenFocusMonth(month);
                   switchTab('financial-debtors');
+                }} onNavigateToAutomations={() => {
+                  setSettingsInitialTab('automatiseringen');
+                  switchTab('settings');
                 }} />}
               </div>
               <div className="h-full" style={tabStyle('tenants')}>
@@ -785,7 +789,12 @@ function App() {
                 {visitedTabs.has('verhuurder') && <VerhuurderTabs />}
               </div>
               <div className="h-full" style={tabStyle('settings')}>
-                {visitedTabs.has('settings') && <InstellingenTabs />}
+                {visitedTabs.has('settings') && (
+                  <InstellingenTabs
+                    initialTab={settingsInitialTab}
+                    onInitialTabConsumed={() => setSettingsInitialTab(undefined)}
+                  />
+                )}
               </div>
             </Suspense>
           </main>
