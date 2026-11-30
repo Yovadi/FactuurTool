@@ -2799,11 +2799,22 @@
             }
         }
 
+        /** Prefer a fresh booker access token (refresh when missing/expired claims). */
+        async function getBookerAccessToken() {
+            const { data: sessionData } = await sb.auth.getSession();
+            let token = sessionData?.session?.access_token;
+            if (token && bookerRoleFromToken(token) === 'booker') return token;
+
+            const refreshed = await sb.auth.refreshSession();
+            token = refreshed.data?.session?.access_token;
+            if (token && bookerRoleFromToken(token) === 'booker') return token;
+            return null;
+        }
+
         /** Create / update / cancel via Edge Function (server price + ownership). */
         async function callBookingMutate(action, payload) {
-            const { data: sessionData } = await sb.auth.getSession();
-            const token = sessionData?.session?.access_token;
-            if (!token || bookerRoleFromToken(token) !== 'booker') {
+            const token = await getBookerAccessToken();
+            if (!token) {
                 throw new Error('Sessie verlopen. Log opnieuw in met je pincode.');
             }
             const response = await fetch(SUPABASE_URL + '/functions/v1/booking-mutate', {
@@ -2822,6 +2833,81 @@
                 throw err;
             }
             return body;
+        }
+
+        function isListViewActive() {
+            const listViewEl = document.getElementById('listView');
+            return !!(listViewEl && listViewEl.classList.contains('active'));
+        }
+
+        /** Reload calendar (and list when open) after mutations or remote changes. */
+        async function refreshAgendaViews({ silent = false } = {}) {
+            if (!authenticatedUser) return;
+            if (silent) {
+                await loadData({ silent: true });
+            } else {
+                await loadData();
+            }
+            if (isListViewActive()) {
+                await loadBookingsList();
+            }
+        }
+
+        const AGENDA_POLL_MS = 60_000;
+        let agendaRealtimeChannel = null;
+        let agendaPollTimer = null;
+        let agendaRefreshInFlight = false;
+
+        async function silentAgendaRefresh() {
+            if (!authenticatedUser || agendaRefreshInFlight) return;
+            if (document.visibilityState !== 'visible') return;
+            agendaRefreshInFlight = true;
+            try {
+                await refreshAgendaViews({ silent: true });
+            } catch (err) {
+                console.error('Agenda refresh failed:', err);
+            } finally {
+                agendaRefreshInFlight = false;
+            }
+        }
+
+        function startAgendaLiveRefresh() {
+            stopAgendaLiveRefresh();
+
+            // Same pattern as staff BookingCalendar: realtime on meeting_room_bookings.
+            agendaRealtimeChannel = sb
+                .channel('public-booking-agenda')
+                .on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'meeting_room_bookings' },
+                    () => { silentAgendaRefresh(); }
+                )
+                .subscribe();
+
+            // Fallback when realtime is unavailable (focus / visibility / interval).
+            const onVisible = () => { silentAgendaRefresh(); };
+            window.addEventListener('focus', onVisible);
+            document.addEventListener('visibilitychange', onVisible);
+            agendaPollTimer = window.setInterval(onVisible, AGENDA_POLL_MS);
+
+            startAgendaLiveRefresh._onVisible = onVisible;
+        }
+
+        function stopAgendaLiveRefresh() {
+            if (agendaRealtimeChannel) {
+                sb.removeChannel(agendaRealtimeChannel);
+                agendaRealtimeChannel = null;
+            }
+            if (agendaPollTimer) {
+                window.clearInterval(agendaPollTimer);
+                agendaPollTimer = null;
+            }
+            const onVisible = startAgendaLiveRefresh._onVisible;
+            if (onVisible) {
+                window.removeEventListener('focus', onVisible);
+                document.removeEventListener('visibilitychange', onVisible);
+                startAgendaLiveRefresh._onVisible = null;
+            }
         }
 
         // Time slots from 6:00 to 21:30 in 30-minute intervals (32 slots total)
@@ -3163,48 +3249,18 @@
                         refresh_token: gateBody.refresh_token
                     });
                     if (sessionResult.error || !gateBody.profile) throw new Error('De pincode is niet bevestigd.');
+                    if (bookerRoleFromToken(gateBody.access_token) !== 'booker') {
+                        throw new Error('Geen boekingsrechten. Log opnieuw in met je pincode.');
+                    }
                     authenticatedUser = gateBody.profile;
                     saveBookerProfile(authenticatedUser);
                     showSuccess();
                     return;
                 }
 
-                const [tenantsRes, customersRes] = await Promise.all([
-                    sb.from('tenants').select('id, name, company_name, booking_pin_code, meeting_discount_percentage').eq('booking_pin_code', pin).neq('booking_pin_code', ''),
-                    sb.from('external_customers').select('id, company_name, contact_name, booking_pin_code, meeting_discount_percentage').eq('booking_pin_code', pin).neq('booking_pin_code', '')
-                ]);
-
-                if (tenantsRes.error) {
-                    console.error('Tenants query error:', tenantsRes.error);
-                    throw new Error('Database error bij ophalen huurders');
-                }
-
-                if (customersRes.error) {
-                    console.error('Customers query error:', customersRes.error);
-                    throw new Error('Database error bij ophalen klanten');
-                }
-
-                if (tenantsRes.data && tenantsRes.data.length > 0) {
-                    authenticatedUser = { ...tenantsRes.data[0], userType: 'tenant' };
-                    saveBookerProfile(authenticatedUser);
-                    showSuccess();
-                } else if (customersRes.data && customersRes.data.length > 0) {
-                    authenticatedUser = { ...customersRes.data[0], userType: 'external' };
-                    saveBookerProfile(authenticatedUser);
-                    showSuccess();
-                } else if (clearOnFail) {
-                    const pd = document.getElementById('pinInput');
-                    if (pd) pd.classList.add('error');
-                    pinError.textContent = 'Ongeldige pincode';
-                    pinError.style.display = 'block';
-                    pinInput.value = '';
-                    updatePinDots(0);
-                    setTimeout(() => {
-                        if (pd) pd.classList.remove('error');
-                        pinError.style.display = 'none';
-                        pinInput.focus();
-                    }, 2000);
-                }
+                // M5+: mutations require booker JWT from booker-session — no legacy PIN-only login.
+                const gateBody = await gateResponse.json().catch(() => ({}));
+                throw new Error(gateBody.error || 'Inloggen mislukt. Probeer het later opnieuw.');
             } catch (error) {
                 console.error('Login error:', error);
                 const pd = document.getElementById('pinInput');
@@ -3235,7 +3291,8 @@
             const enterApp = () => {
                 document.getElementById('loginOverlay').style.display = 'none';
                 document.getElementById('app').style.display = 'flex';
-                loadData();
+                startAgendaLiveRefresh();
+                refreshAgendaViews();
             };
 
             if (immediate) {
@@ -3249,26 +3306,21 @@
             const stored = loadStoredBookerProfile();
             if (!stored) return false;
 
-            const { data } = await sb.auth.getSession();
-            const session = data?.session;
-            const token = session?.access_token;
-
-            if (token) {
-                const role = bookerRoleFromToken(token);
-                if (role && role !== 'booker') {
-                    clearBookerProfile();
-                    await sb.auth.signOut().catch(() => {});
-                    return false;
-                }
-                const customerId = bookerCustomerIdFromToken(token);
-                if (customerId && customerId !== stored.id) {
-                    clearBookerProfile();
-                    await sb.auth.signOut().catch(() => {});
-                    return false;
-                }
+            // M5+: cancel/create/update need a booker JWT — never restore PIN-only sessions.
+            let token = await getBookerAccessToken();
+            if (!token) {
+                clearBookerProfile();
+                await sb.auth.signOut().catch(() => {});
+                return false;
             }
 
-            // Valid stored profile (with or without gate session for legacy PIN fallback).
+            const customerId = bookerCustomerIdFromToken(token);
+            if (customerId && customerId !== stored.id) {
+                clearBookerProfile();
+                await sb.auth.signOut().catch(() => {});
+                return false;
+            }
+
             authenticatedUser = stored;
             saveBookerProfile(stored);
             showSuccess({ immediate: true });
@@ -3276,8 +3328,10 @@
         }
 
         // Load data
-        async function loadData() {
-            document.getElementById('loadingScreen').style.display = 'flex';
+        async function loadData(options = {}) {
+            const silent = options.silent === true;
+            const loadingEl = document.getElementById('loadingScreen');
+            if (!silent && loadingEl) loadingEl.style.display = 'flex';
 
             const weekStart = getWeekStart(currentDate);
             const weekEnd = new Date(weekStart);
@@ -3306,7 +3360,7 @@
             renderCalendar();
             renderMiniCalendars();
 
-            document.getElementById('loadingScreen').style.display = 'none';
+            if (!silent && loadingEl) loadingEl.style.display = 'none';
         }
 
         function getVisibleRooms() {
@@ -4243,11 +4297,7 @@
                         office_spaces: selectedRoom,
                     }, 'Boeking succesvol gewijzigd — agenda-bestand (.ics) gedownload');
                     closeBookingModal();
-                    await loadData();
-                    const listViewEl = document.getElementById('listView');
-                    if (listViewEl && listViewEl.classList.contains('active')) {
-                        loadBookingsList();
-                    }
+                    await refreshAgendaViews();
                     return;
                 }
 
@@ -4260,7 +4310,7 @@
                     office_spaces: selectedRoom,
                 }, 'Boeking succesvol aangemaakt — agenda-bestand (.ics) gedownload');
                 closeBookingModal();
-                await loadData();
+                await refreshAgendaViews();
             } catch (error) {
                 console.error('Booking mutate error:', error);
                 const overlap = error.status === 409 || /al bezet|al geboekt|overlap/i.test(error.message || '');
@@ -4337,16 +4387,24 @@
         }
 
         async function deleteBooking(event, bookingId) {
-            event.stopPropagation();
+            if (event && typeof event.stopPropagation === 'function') {
+                event.stopPropagation();
+            }
+
+            const id = String(bookingId || '').trim();
+            if (!id) {
+                showToast('Boeking ontbreekt', 'error');
+                return;
+            }
 
             if (!confirm('Weet je zeker dat je deze boeking wilt annuleren?')) {
                 return;
             }
 
             try {
-                await callBookingMutate('cancel', { booking_id: bookingId });
+                await callBookingMutate('cancel', { booking_id: id });
                 showToast('Boeking succesvol geannuleerd', 'success');
-                await loadData();
+                await refreshAgendaViews();
             } catch (error) {
                 console.error('Error deleting booking:', error);
                 showToast('Fout bij annuleren van boeking: ' + (error.message || 'onbekende fout'), 'error');
@@ -4354,6 +4412,7 @@
         }
 
         async function logout() {
+            stopAgendaLiveRefresh();
             authenticatedUser = null;
             clearBookerProfile();
             await sb.auth.signOut();
@@ -4460,10 +4519,7 @@
 
                 showToast('Terugkerende boeking succesvol aangemaakt!', 'success');
                 closeRecurringModal();
-                await loadData();
-                if (document.getElementById('listView').classList.contains('active')) {
-                    loadBookingsList();
-                }
+                await refreshAgendaViews();
             } catch (error) {
                 console.error('Error creating recurring booking:', error);
                 showToast('Er is een fout opgetreden: ' + error.message, 'error');
@@ -4593,6 +4649,8 @@
                 calendarView.style.display = 'flex';
                 listTab.classList.remove('active');
                 calendarTab.classList.add('active');
+                // Pull fresh week grid when returning from list (e.g. after cancel there).
+                loadData({ silent: true });
             }
             toggleNav(false);
         }
@@ -4747,20 +4805,27 @@
         }
 
         async function cancelBooking(bookingId) {
+            const id = String(bookingId || '').trim();
+            if (!id) {
+                showToast('Boeking ontbreekt', 'error');
+                return;
+            }
             try {
-                await callBookingMutate('cancel', { booking_id: bookingId });
+                await callBookingMutate('cancel', { booking_id: id });
                 showToast('Boeking succesvol geannuleerd', 'success');
-                loadBookingsList();
-                if (document.getElementById('calendarView').style.display !== 'none') {
-                    loadData();
-                }
+                await refreshAgendaViews();
             } catch (error) {
                 console.error('Error canceling booking:', error);
                 showToast(error.message || 'Fout bij annuleren van boeking', 'error');
             }
         }
 
-        // Initialize — restore booker session after refresh when profile + tokens exist.
+        // Inline onclick handlers need window globals in some browsers.
+        window.deleteBooking = deleteBooking;
+        window.confirmCancelBooking = confirmCancelBooking;
+        window.cancelBooking = cancelBooking;
+
+        // Initialize — restore booker session after refresh when profile + booker JWT exist.
         document.addEventListener('DOMContentLoaded', () => {
             const overlay = document.getElementById('loginOverlay');
             overlay.style.display = 'flex';
