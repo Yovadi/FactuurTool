@@ -44,10 +44,13 @@ function anonClient(authHeader: string): SupabaseClient {
 
 async function requireBooker(req: Request): Promise<BookerClaims> {
   const authHeader = req.headers.get("Authorization") || "";
-  if (!/^Bearer\s+\S+/i.test(authHeader)) {
+  const match = authHeader.match(/^Bearer\s+(\S+)/i);
+  if (!match) {
     throw Object.assign(new Error("Niet ingelogd"), { status: 401 });
   }
-  const { data, error } = await anonClient(authHeader).auth.getUser();
+  const jwt = match[1];
+  // Pass JWT explicitly — more reliable than relying only on global Authorization headers.
+  const { data, error } = await anonClient(authHeader).auth.getUser(jwt);
   if (error || !data.user) {
     throw Object.assign(new Error("Sessie verlopen. Log opnieuw in."), { status: 401 });
   }
