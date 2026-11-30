@@ -1,4 +1,6 @@
-/** Server-side meeting-room quote — matches public/booking.html quoteMeetingPrice. */
+/** Server-side meeting-room quote — matches staff booking VAT rules. */
+
+import { amountWithEmbeddedVat } from './zeroVatPrice.ts';
 
 export type MeetingRateQuote = {
   rateType: 'hourly' | 'half_day' | 'full_day';
@@ -8,6 +10,7 @@ export type MeetingRateQuote = {
   discountPercentage: number;
   discountAmount: number;
   finalAmount: number;
+  vatRate: number;
 };
 
 export function roundMoney(value: number): number {
@@ -20,52 +23,67 @@ export function hoursBetween(startTime: string, endTime: string): number {
   return ((endHour * 60 + endMin) - (startHour * 60 + startMin)) / 60;
 }
 
+/**
+ * Quote a booking the same way staff UI stores it:
+ * exclusive room rates → embed 21% when customer VAT is 0% → then discount.
+ * Stored vat_rate stays 0 for those customers (invoicing treats that as alreadyEmbedded).
+ */
 export function quoteMeetingBookingPrice(input: {
   hourlyRate: number;
   halfDayRate?: number | null;
   fullDayRate?: number | null;
   totalHours: number;
   discountPercentage?: number | null;
+  customerVatRate?: number | null;
 }): MeetingRateQuote {
-  const hourly = Number(input.hourlyRate);
+  const exclusiveHourly = Number(input.hourlyRate);
   const totalHours = roundMoney(Number(input.totalHours));
   const discountPercentage = Math.max(0, Math.min(100, Number(input.discountPercentage) || 0));
+  const vatRate = input.customerVatRate === null || input.customerVatRate === undefined
+    ? 21
+    : Number(input.customerVatRate);
 
-  if (!(hourly > 0)) throw new Error('Voor deze zaal is geen tarief ingesteld');
+  if (!(exclusiveHourly > 0)) throw new Error('Voor deze zaal is geen tarief ingesteld');
   if (totalHours < 1) throw new Error('Minimum boeking is 1 uur');
 
   let rateType: MeetingRateQuote['rateType'];
-  let appliedRate: number;
-  let subtotal: number;
+  let exclusiveApplied: number;
+  let exclusiveSubtotal: number;
   const half = Number(input.halfDayRate);
   const full = Number(input.fullDayRate);
 
   if (totalHours >= 8) {
     rateType = 'full_day';
-    appliedRate = Number.isFinite(full) && full > 0 ? full : hourly * 8;
-    subtotal = appliedRate;
+    exclusiveApplied = Number.isFinite(full) && full > 0 ? full : exclusiveHourly * 8;
+    exclusiveSubtotal = exclusiveApplied;
   } else if (totalHours >= 4) {
     rateType = 'half_day';
-    appliedRate = Number.isFinite(half) && half > 0 ? half : hourly * 4;
-    subtotal = appliedRate;
+    exclusiveApplied = Number.isFinite(half) && half > 0 ? half : exclusiveHourly * 4;
+    exclusiveSubtotal = exclusiveApplied;
   } else {
     rateType = 'hourly';
-    appliedRate = hourly;
-    subtotal = totalHours * hourly;
+    exclusiveApplied = exclusiveHourly;
+    exclusiveSubtotal = totalHours * exclusiveHourly;
   }
 
-  appliedRate = roundMoney(appliedRate);
-  subtotal = roundMoney(subtotal);
-  const discountAmount = roundMoney((subtotal * discountPercentage) / 100);
+  exclusiveApplied = roundMoney(exclusiveApplied);
+  exclusiveSubtotal = roundMoney(exclusiveSubtotal);
+
+  // Same as BookingCalendar / MeetingRoomBookings: embed before discount.
+  const appliedRate = amountWithEmbeddedVat(exclusiveApplied, vatRate);
+  const grossAmount = amountWithEmbeddedVat(exclusiveSubtotal, vatRate);
+  const discountAmount = roundMoney((grossAmount * discountPercentage) / 100);
 
   return {
     rateType,
     appliedRate,
-    hourly: roundMoney(hourly),
+    // Staff stores hourly_rate as the billed applied rate (embedded when vat=0).
+    hourly: appliedRate,
     totalHours,
     discountPercentage,
     discountAmount,
-    finalAmount: roundMoney(subtotal - discountAmount),
+    finalAmount: roundMoney(grossAmount - discountAmount),
+    vatRate,
   };
 }
 

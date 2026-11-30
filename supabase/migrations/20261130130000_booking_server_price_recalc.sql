@@ -5,6 +5,10 @@
   schedule changes. Amounts are recalculated from office_spaces rates and the
   booker's meeting_discount_percentage (staff may override the percentage).
 
+  For 0% VAT customers, exclusive rates are grossed with 21% before discount
+  (same as staff UI / amountWithEmbeddedVat). Stored vat_rate stays 0 so
+  invoicing treats the amount as alreadyEmbedded.
+
   Cancel / status-only updates keep the stored price fields.
 
   Ownership for public create/edit/cancel is enforced by the booking-mutate
@@ -31,12 +35,16 @@ $$;
 GRANT EXECUTE ON FUNCTION public.app_role() TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.booker_customer_id() TO anon, authenticated;
 
+-- Replace any earlier 5-arg signature from a partial paste.
+DROP FUNCTION IF EXISTS public.quote_meeting_booking_price(numeric, numeric, numeric, numeric, numeric);
+
 CREATE OR REPLACE FUNCTION public.quote_meeting_booking_price(
   p_hourly numeric,
   p_half_day numeric,
   p_full_day numeric,
   p_total_hours numeric,
-  p_discount_percentage numeric
+  p_discount_percentage numeric,
+  p_vat_rate numeric DEFAULT 21
 )
 RETURNS TABLE (
   rate_type text,
@@ -45,7 +53,8 @@ RETURNS TABLE (
   total_hours numeric,
   discount_percentage numeric,
   discount_amount numeric,
-  total_amount numeric
+  total_amount numeric,
+  vat_rate numeric
 )
 LANGUAGE plpgsql
 IMMUTABLE
@@ -54,6 +63,7 @@ DECLARE
   v_hourly numeric := coalesce(p_hourly, 0);
   v_hours numeric := round(coalesce(p_total_hours, 0)::numeric, 2);
   v_discount_pct numeric := greatest(0, least(100, coalesce(p_discount_percentage, 0)));
+  v_vat numeric := coalesce(p_vat_rate, 21);
   v_rate_type text;
   v_applied numeric;
   v_subtotal numeric;
@@ -82,20 +92,29 @@ BEGIN
 
   v_applied := round(v_applied::numeric, 2);
   v_subtotal := round(v_subtotal::numeric, 2);
+
+  -- amountWithEmbeddedVat: only 0% customers get 21% inside the stored price.
+  IF v_vat = 0 THEN
+    v_applied := round((v_applied * 1.21)::numeric, 2);
+    v_subtotal := round((v_subtotal * 1.21)::numeric, 2);
+  END IF;
+
   v_discount_amt := round((v_subtotal * v_discount_pct / 100)::numeric, 2);
 
   rate_type := v_rate_type;
   applied_rate := v_applied;
-  hourly_rate := round(v_hourly::numeric, 2);
+  -- Staff stores hourly_rate as the billed applied rate.
+  hourly_rate := v_applied;
   total_hours := v_hours;
   discount_percentage := v_discount_pct;
   discount_amount := v_discount_amt;
   total_amount := round((v_subtotal - v_discount_amt)::numeric, 2);
+  vat_rate := v_vat;
   RETURN NEXT;
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.quote_meeting_booking_price(numeric, numeric, numeric, numeric, numeric)
+GRANT EXECUTE ON FUNCTION public.quote_meeting_booking_price(numeric, numeric, numeric, numeric, numeric, numeric)
   TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.recalculate_meeting_booking_price()
@@ -111,6 +130,7 @@ DECLARE
   v_hours numeric;
   v_discount_pct numeric := 0;
   v_customer_vat numeric := 21;
+  v_billing_vat numeric := 21;
   v_quote record;
   v_role text := public.app_role();
 BEGIN
@@ -174,13 +194,19 @@ BEGIN
     v_discount_pct := NEW.discount_percentage;
   END IF;
 
+  v_billing_vat := v_customer_vat;
+  IF v_role = 'staff' AND NEW.vat_rate IS NOT NULL THEN
+    v_billing_vat := NEW.vat_rate;
+  END IF;
+
   SELECT * INTO v_quote
   FROM public.quote_meeting_booking_price(
     v_hourly,
     v_half,
     v_full,
     v_hours,
-    v_discount_pct
+    v_discount_pct,
+    v_billing_vat
   );
 
   NEW.hourly_rate := v_quote.hourly_rate;
@@ -190,10 +216,7 @@ BEGIN
   NEW.discount_percentage := v_quote.discount_percentage;
   NEW.discount_amount := v_quote.discount_amount;
   NEW.total_amount := v_quote.total_amount;
-
-  IF v_role IS DISTINCT FROM 'staff' OR NEW.vat_rate IS NULL THEN
-    NEW.vat_rate := v_customer_vat;
-  END IF;
+  NEW.vat_rate := v_quote.vat_rate;
 
   RETURN NEW;
 END;

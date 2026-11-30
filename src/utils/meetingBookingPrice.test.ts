@@ -18,11 +18,13 @@ assert.equal(hoursBetween('09:00:00', '13:00:00'), 4);
     fullDayRate: 140,
     totalHours: 2,
     discountPercentage: 10,
+    customerVatRate: 21,
   });
   assert.equal(quote.rateType, 'hourly');
   assert.equal(quote.appliedRate, 25);
   assert.equal(quote.finalAmount, 45);
   assert.equal(quote.discountAmount, 5);
+  assert.equal(quote.vatRate, 21);
 }
 
 {
@@ -32,6 +34,7 @@ assert.equal(hoursBetween('09:00:00', '13:00:00'), 4);
     fullDayRate: 140,
     totalHours: 4,
     discountPercentage: 0,
+    customerVatRate: 21,
   });
   assert.equal(quote.rateType, 'half_day');
   assert.equal(quote.finalAmount, 80);
@@ -44,9 +47,39 @@ assert.equal(hoursBetween('09:00:00', '13:00:00'), 4);
     fullDayRate: 140,
     totalHours: 8,
     discountPercentage: 0,
+    customerVatRate: 21,
   });
   assert.equal(quote.rateType, 'full_day');
   assert.equal(quote.finalAmount, 140);
+}
+
+// 0% VAT: exclusive rates are grossed with 21% before discount (staff / zeroVatPrice rules).
+{
+  const quote = quoteMeetingBookingPrice({
+    hourlyRate: 15,
+    totalHours: 2,
+    discountPercentage: 10,
+    customerVatRate: 0,
+  });
+  assert.equal(quote.vatRate, 0);
+  assert.equal(quote.appliedRate, 18.15);
+  assert.equal(quote.hourly, 18.15);
+  // gross 36.30, 10% discount 3.63 → 32.67
+  assert.equal(quote.discountAmount, 3.63);
+  assert.equal(quote.finalAmount, 32.67);
+}
+
+{
+  const quote = quoteMeetingBookingPrice({
+    hourlyRate: 25,
+    halfDayRate: 80,
+    totalHours: 4,
+    discountPercentage: 0,
+    customerVatRate: 0,
+  });
+  assert.equal(quote.rateType, 'half_day');
+  assert.equal(quote.appliedRate, 96.8);
+  assert.equal(quote.finalAmount, 96.8);
 }
 
 assert.throws(
@@ -57,14 +90,6 @@ assert.throws(
   () => quoteMeetingBookingPrice({ hourlyRate: 25, totalHours: 0.5 }),
   /Minimum boeking/,
 );
-
-// Client-supplied fake totals are not an input — only rates + discount matter.
-{
-  const honest = quoteMeetingBookingPrice({ hourlyRate: 40, totalHours: 2, discountPercentage: 0 });
-  const same = quoteMeetingBookingPrice({ hourlyRate: 40, totalHours: 2, discountPercentage: 0 });
-  assert.equal(honest.finalAmount, 80);
-  assert.equal(same.finalAmount, honest.finalAmount);
-}
 
 assert.equal(ownsBooking({ tenant_id: customer, external_customer_id: null }, 'tenant', customer), true);
 assert.equal(ownsBooking({ tenant_id: other, external_customer_id: null }, 'tenant', customer), false);

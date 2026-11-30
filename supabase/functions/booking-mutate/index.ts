@@ -140,6 +140,7 @@ function pricedRow(
     fullDayRate: room.full_day_rate,
     totalHours: hoursBetween(schedule.startTime, schedule.endTime),
     discountPercentage,
+    customerVatRate: vatRate,
   });
 
   return {
@@ -157,9 +158,10 @@ function pricedRow(
     discount_amount: quote.discountAmount,
     rate_type: quote.rateType,
     applied_rate: quote.appliedRate,
-    vat_rate: vatRate,
+    vat_rate: quote.vatRate,
     ...(notes !== undefined ? { notes } : {}),
     // Client-supplied money fields are ignored; DB trigger also overwrites these.
+    // 0% VAT: amounts are grossed with 21% (alreadyEmbedded) before discount.
   };
 }
 
