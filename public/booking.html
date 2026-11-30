@@ -18,6 +18,18 @@
             box-sizing: border-box;
         }
 
+        .visually-hidden {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            padding: 0;
+            margin: -1px;
+            overflow: hidden;
+            clip: rect(0, 0, 0, 0);
+            white-space: nowrap;
+            border: 0;
+        }
+
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             background-color: #0A0A0B;
@@ -683,6 +695,28 @@
             display: flex;
             align-items: center;
             gap: 0.5rem;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+
+        .room-filter-select {
+            appearance: none;
+            background: #1A1A1C url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239CA3AF' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat right 0.65rem center;
+            color: #E5E7EB;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 8px;
+            padding: 0.4375rem 2rem 0.4375rem 0.75rem;
+            font-size: 0.8125rem;
+            font-weight: 500;
+            font-family: inherit;
+            cursor: pointer;
+            min-width: 9.5rem;
+        }
+
+        .room-filter-select:hover,
+        .room-filter-select:focus {
+            border-color: rgba(212, 175, 55, 0.45);
+            outline: none;
         }
 
         .week-actions button {
@@ -809,6 +843,76 @@
         .day-number.today-number {
             color: #FCD34D;
             font-weight: 600;
+        }
+
+        .room-lane-labels {
+            display: flex;
+            margin-top: 0.35rem;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .room-lane-label {
+            flex: 1;
+            min-width: 0;
+            font-size: 0.5625rem;
+            font-weight: 600;
+            color: #9CA3AF;
+            padding: 0.2rem 0.15rem;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .room-lane-label + .room-lane-label {
+            border-left: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .day-header.today-header .room-lane-label {
+            color: #D4AF37;
+        }
+
+        .time-row {
+            display: flex;
+            width: 100%;
+            overflow: visible;
+        }
+
+        .time-row .time-cell {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .time-row .time-cell + .time-cell {
+            border-left: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .day-column.multi-room-day {
+            position: relative;
+            overflow: visible;
+        }
+
+        .time-cell.room-lane {
+            position: relative;
+        }
+
+        .time-cell.has-booking {
+            cursor: default;
+        }
+
+        /* Multi-room blocks sit on the day column (like single-column), not inside .past cells */
+        .booking-block.room-lane-block {
+            right: auto;
+            z-index: 6;
+            pointer-events: auto;
+        }
+
+        .week-grid.multi-room {
+            min-width: 1100px;
+        }
+
+        .week-grid.multi-room .week-grid-header,
+        .week-grid.multi-room .week-grid-body {
+            min-width: 1100px;
         }
 
         .time-column {
@@ -2376,6 +2480,10 @@
                         <button onclick="nextWeek()">›</button>
                     </div>
                     <div class="week-actions">
+                        <label class="visually-hidden" for="roomFilterSelect">Zaalfilter</label>
+                        <select id="roomFilterSelect" class="room-filter-select" onchange="onRoomFilterChange()" title="Filter op zaal">
+                            <option value="">Alle zalen</option>
+                        </select>
                         <button onclick="openBookingModal()">
                             <span>+</span>
                             Nieuwe Boeking
@@ -2573,6 +2681,8 @@
         let selectedWeekdays = [];
         let editingBookingId = null;
         let listBookingsCache = [];
+        // null = alle zalen (multi-room kolommen bij ≥2 zalen); anders gefilterd op één space_id
+        let selectedRoomFilterId = null;
 
         // Persist booker profile next to the Supabase auth session (sessionStorage).
         // Tokens already survive refresh; without this the PIN overlay always returns.
@@ -2667,6 +2777,7 @@
             return time.substring(0, 5);
         }
 
+        // Floor to grid for generic time→index (scroll helpers, etc.)
         function getSlotIndex(time) {
             const normalized = normalizeTime(time);
             const idx = timeSlots.indexOf(normalized);
@@ -2676,11 +2787,38 @@
             return Math.max(0, Math.min(timeSlots.length - 1, Math.floor(minutesSinceStart / 30)));
         }
 
+        // Staff-style occupancy: slot start is inside [booking.start, booking.end)
+        // 21:30 is covered when end is 22:00; 10:00 is NOT shared by 09:15–10:15 and 10:15–11:15
+        function isSlotOccupiedByBooking(slotTime, booking) {
+            const time = normalizeTime(slotTime);
+            const start = normalizeTime(booking.start_time);
+            const end = normalizeTime(booking.end_time);
+            return time >= start && time < end;
+        }
+
+        // Block geometry covers exactly the occupied wall-clock slots (no ceil into the next booking)
+        function getBookingSlotRange(booking) {
+            const start = normalizeTime(booking.start_time);
+            const end = normalizeTime(booking.end_time);
+            let first = -1;
+            let last = -1;
+            for (let i = 0; i < timeSlots.length; i++) {
+                const t = timeSlots[i];
+                if (t >= start && t < end) {
+                    if (first === -1) first = i;
+                    last = i;
+                }
+            }
+            if (first === -1) {
+                // No grid slot start falls inside the booking (very short / off-grid) — fall back
+                const fallback = getSlotIndex(start);
+                return { startIdx: fallback, endIdx: fallback + 1 };
+            }
+            return { startIdx: first, endIdx: last + 1 };
+        }
+
         function getBookingHeight(booking) {
-            const startTime = normalizeTime(booking.start_time);
-            const endTime = normalizeTime(booking.end_time);
-            const startIdx = getSlotIndex(startTime);
-            const endIdx = getSlotIndex(endTime);
+            const { startIdx, endIdx } = getBookingSlotRange(booking);
             return Math.max(1, endIdx - startIdx);
         }
 
@@ -3079,13 +3217,125 @@
             weekBookings = bookingsRes.data || [];
             allBookings = allBookingsRes.data || [];
 
+            if (selectedRoomFilterId && !meetingRooms.some(r => r.id === selectedRoomFilterId)) {
+                selectedRoomFilterId = null;
+            }
+            syncRoomFilterSelect();
             renderCalendar();
             renderMiniCalendars();
 
             document.getElementById('loadingScreen').style.display = 'none';
         }
 
-        // Render week calendar
+        function getVisibleRooms() {
+            if (selectedRoomFilterId) {
+                const room = meetingRooms.find(r => r.id === selectedRoomFilterId);
+                return room ? [room] : meetingRooms.slice();
+            }
+            return meetingRooms.slice();
+        }
+
+        function shouldShowMultiRoom() {
+            return !selectedRoomFilterId && meetingRooms.length >= 2;
+        }
+
+        function syncRoomFilterSelect() {
+            const select = document.getElementById('roomFilterSelect');
+            if (!select) return;
+            const previous = selectedRoomFilterId || '';
+            select.innerHTML = '<option value="">Alle zalen</option>';
+            meetingRooms.forEach(room => {
+                const option = document.createElement('option');
+                option.value = room.id;
+                option.textContent = room.space_number;
+                select.appendChild(option);
+            });
+            select.value = meetingRooms.some(r => r.id === previous) ? previous : '';
+            selectedRoomFilterId = select.value || null;
+            select.style.display = meetingRooms.length > 1 ? '' : 'none';
+        }
+
+        function onRoomFilterChange() {
+            const select = document.getElementById('roomFilterSelect');
+            selectedRoomFilterId = select && select.value ? select.value : null;
+            clearSelection();
+            renderCalendar();
+        }
+
+        function bookingMatchesRoom(booking, roomId) {
+            if (!roomId) return true;
+            const bookingSpaceId = booking.space_id || booking.office_spaces?.id;
+            return bookingSpaceId === roomId;
+        }
+
+        function createBookingBlockElement(booking, { laneIndex = null, laneCount = null } = {}) {
+            const { startIdx } = getBookingSlotRange(booking);
+            const bookingHeightSlots = getBookingHeight(booking);
+            const height = bookingHeightSlots * CELL_HEIGHT - 2;
+            const colors = getTenantColor(booking.tenant_id || booking.external_customer_id);
+
+            const isOwnBooking = authenticatedUser && (
+                (authenticatedUser.userType === 'tenant' && booking.tenant_id === authenticatedUser.id) ||
+                (authenticatedUser.userType === 'external' && booking.external_customer_id === authenticatedUser.id)
+            );
+            const ownName = authenticatedUser
+                ? (authenticatedUser.company_name || authenticatedUser.name || '')
+                : '';
+            const displayName = isOwnBooking && ownName ? ownName : 'Bezet';
+            const isPending = booking.status === 'pending';
+            const isConfirmed = booking.status === 'confirmed';
+            const isCompleted = booking.status === 'completed';
+            const bookingEndDateTime = new Date(`${booking.booking_date}T${normalizeTime(booking.end_time)}:00`);
+            const isPastBooking = bookingEndDateTime.getTime() < Date.now();
+            const canDelete = isOwnBooking && (isPending || isConfirmed) && !isPastBooking;
+
+            const block = document.createElement('div');
+            let blockClass = 'booking-block';
+            if (laneIndex != null && laneCount > 0) blockClass += ' room-lane-block';
+            if (isCompleted) blockClass += ' completed-booking';
+            else if (isPending) blockClass += ' pending-booking';
+            else if (isPastBooking) blockClass += ' past-booking';
+            block.className = blockClass;
+            block.style.top = `${startIdx * CELL_HEIGHT + 1}px`;
+            block.style.height = `${height}px`;
+            if (laneIndex != null && laneCount > 0) {
+                const pct = 100 / laneCount;
+                block.style.left = `calc(${laneIndex * pct}% + 1px)`;
+                block.style.width = `calc(${pct}% - 2px)`;
+            }
+            block.style.backgroundColor = colors.bg;
+            block.style.borderLeftColor = colors.border;
+            block.style.color = colors.text;
+
+            let badges = '';
+            if (booking.external_customer_id) badges += '<div class="booking-badge">EXTERN</div>';
+            if (isOwnBooking && !isConfirmed && !isPending) badges += '<div class="booking-badge own-booking">MIJN BOEKING</div>';
+            if (isPending) badges += '<div class="booking-badge pending-badge">IN AFWACHTING</div>';
+            if (isConfirmed && isOwnBooking) badges += '<div class="booking-badge confirmed-badge">BEVESTIGD</div>';
+
+            block.innerHTML = `
+                ${badges}
+                <div class="booking-name">${displayName}</div>
+                <div class="booking-time">${booking.start_time.substring(0, 5)} - ${booking.end_time.substring(0, 5)}</div>
+                ${canDelete ? '<button class="delete-booking-btn" onclick="deleteBooking(event, \'' + booking.id + '\')" title="Annuleren">×</button>' : ''}
+            `;
+
+            block.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (e.target.closest('.delete-booking-btn')) return;
+                if (canDelete) {
+                    openEditBookingModal(booking.id);
+                }
+            });
+            if (canDelete) {
+                block.style.cursor = 'pointer';
+                block.title = 'Klik om te wijzigen';
+            }
+
+            return block;
+        }
+
+        // Render week calendar — single room or multi-room lanes (staff BookingCalendar pattern)
         function renderCalendar() {
             const weekStart = getWeekStart(currentDate);
             const weekEnd = new Date(weekStart);
@@ -3096,12 +3346,13 @@
 
             const gridEl = document.getElementById('weekGrid');
             gridEl.innerHTML = '';
+            const multiRoom = shouldShowMultiRoom();
+            const visibleRooms = getVisibleRooms();
+            gridEl.classList.toggle('multi-room', multiRoom);
 
-            // Create header section
             const headerSection = document.createElement('div');
             headerSection.className = 'week-grid-header';
 
-            // Header corner
             const headerCorner = document.createElement('div');
             headerCorner.className = 'header-corner';
             headerSection.appendChild(headerCorner);
@@ -3114,20 +3365,25 @@
 
                 const header = document.createElement('div');
                 header.className = `day-header ${isToday(date) ? 'today-header' : ''}`;
+                let roomLabels = '';
+                if (multiRoom) {
+                    roomLabels = `<div class="room-lane-labels">${visibleRooms.map(room =>
+                        `<div class="room-lane-label" title="${room.space_number}">${room.space_number}</div>`
+                    ).join('')}</div>`;
+                }
                 header.innerHTML = `
                     <div class="day-label">${date.toLocaleDateString('nl-NL', { weekday: 'short' }).toUpperCase()}</div>
                     <div class="day-number ${isToday(date) ? 'today-number' : ''}">${date.getDate()}</div>
+                    ${roomLabels}
                 `;
                 headerSection.appendChild(header);
             }
 
             gridEl.appendChild(headerSection);
 
-            // Create body section
             const bodySection = document.createElement('div');
             bodySection.className = 'week-grid-body';
 
-            // Time column
             const timeColumn = document.createElement('div');
             timeColumn.className = 'time-column';
             timeSlots.forEach(time => {
@@ -3152,100 +3408,103 @@
             });
             bodySection.appendChild(timeColumn);
 
-            // Day columns
             weekDays.forEach(date => {
                 const dayColumn = document.createElement('div');
                 dayColumn.className = `day-column ${isToday(date) ? 'today-column' : ''}`;
                 const dateStr = formatDate(date);
+                const cellPast = isPast(date);
 
-                timeSlots.forEach(time => {
-                    const cell = document.createElement('div');
-                    const hour = parseInt(time.split(':')[0]);
-                    const isWorkHours = hour >= 8 && hour < 17;
-                    const cellPast = isPast(date);
-                    const isWholeHour = time.endsWith(':00');
+                if (multiRoom) {
+                    dayColumn.classList.add('multi-room-day');
+                    const roomCount = visibleRooms.length;
 
-                    cell.className = `time-cell ${isWorkHours ? 'work-hours' : 'outside-hours'} ${cellPast ? 'past' : ''}`;
-                    cell.dataset.date = dateStr;
-                    cell.dataset.time = time;
-                    cell.style.height = `${CELL_HEIGHT}px`;
-                    if (isWholeHour) {
-                        cell.style.borderBottom = '1px solid rgba(255, 255, 255, 0.14)';
-                    }
+                    timeSlots.forEach((time, slotIdx) => {
+                        const row = document.createElement('div');
+                        row.className = 'time-row';
+                        row.style.height = `${CELL_HEIGHT}px`;
+                        const hour = parseInt(time.split(':')[0], 10);
+                        const isWorkHours = hour >= 8 && hour < 17;
+                        const isWholeHour = time.endsWith(':00');
 
-                    if (!cellPast) {
-                        cell.addEventListener('click', () => handleCellClick(dateStr, time));
-                    }
+                        visibleRooms.forEach(room => {
+                            const roomBookings = weekBookings.filter(b =>
+                                b.booking_date === dateStr && bookingMatchesRoom(b, room.id)
+                            );
+                            const occupied = roomBookings.some(b => isSlotOccupiedByBooking(time, b));
 
-                    dayColumn.appendChild(cell);
-                });
+                            const cell = document.createElement('div');
+                            cell.className = `time-cell room-lane ${isWorkHours ? 'work-hours' : 'outside-hours'} ${cellPast ? 'past' : ''} ${occupied ? 'has-booking' : ''}`;
+                            cell.dataset.date = dateStr;
+                            cell.dataset.time = time;
+                            cell.dataset.roomId = room.id;
+                            cell.style.height = `${CELL_HEIGHT}px`;
+                            if (isWholeHour) {
+                                cell.style.borderBottom = '1px solid rgba(255, 255, 255, 0.14)';
+                            }
 
-                // Add bookings
-                const dayBookings = weekBookings.filter(b => b.booking_date === dateStr);
-                dayBookings.forEach(booking => {
-                    const startIdx = getSlotIndex(booking.start_time);
-                    const bookingHeightSlots = getBookingHeight(booking);
-                    const height = bookingHeightSlots * CELL_HEIGHT - 2;
-                    const colors = getTenantColor(booking.tenant_id);
+                            if (!cellPast && !occupied) {
+                                cell.addEventListener('click', () => handleCellClick(dateStr, time, room.id));
+                            }
 
-                    const isOwnBooking = authenticatedUser && (
-                        (authenticatedUser.userType === 'tenant' && booking.tenant_id === authenticatedUser.id) ||
-                        (authenticatedUser.userType === 'external' && booking.external_customer_id === authenticatedUser.id)
-                    );
-                    const ownName = authenticatedUser
-                        ? (authenticatedUser.company_name || authenticatedUser.name || '')
-                        : '';
-                    const displayName = isOwnBooking && ownName ? ownName : 'Bezet';
-                    const isPending = booking.status === 'pending';
-                    const isConfirmed = booking.status === 'confirmed';
-                    const isCompleted = booking.status === 'completed';
-                    const bookingEndDateTime = new Date(`${booking.booking_date}T${normalizeTime(booking.end_time)}:00`);
-                    const isPastBooking = bookingEndDateTime.getTime() < Date.now();
-                    const canDelete = isOwnBooking && (isPending || isConfirmed) && !isPastBooking;
-
-                    const block = document.createElement('div');
-                    let blockClass = 'booking-block';
-                    if (isCompleted) blockClass += ' completed-booking';
-                    else if (isPending) blockClass += ' pending-booking';
-                    else if (isPastBooking) blockClass += ' past-booking';
-                    block.className = blockClass;
-                    block.style.top = `${startIdx * CELL_HEIGHT + 1}px`;
-                    block.style.height = `${height}px`;
-                    block.style.backgroundColor = colors.bg;
-                    block.style.borderLeftColor = colors.border;
-                    block.style.color = colors.text;
-
-                    let badges = '';
-                    if (booking.external_customer_id) badges += '<div class="booking-badge">EXTERN</div>';
-                    if (isOwnBooking && !isConfirmed && !isPending) badges += '<div class="booking-badge own-booking">MIJN BOEKING</div>';
-                    if (isPending) badges += '<div class="booking-badge pending-badge">IN AFWACHTING</div>';
-                    if (isConfirmed && isOwnBooking) badges += '<div class="booking-badge confirmed-badge">BEVESTIGD</div>';
-
-                    block.innerHTML = `
-                        ${badges}
-                        <div class="booking-name">${displayName}</div>
-                        <div class="booking-time">${booking.start_time.substring(0, 5)} - ${booking.end_time.substring(0, 5)}</div>
-                        ${canDelete ? '<button class="delete-booking-btn" onclick="deleteBooking(event, \'' + booking.id + '\')" title="Annuleren">×</button>' : ''}
-                    `;
-
-                    if (canDelete) {
-                        block.style.cursor = 'pointer';
-                        block.title = (block.title ? block.title + ' — ' : '') + 'Klik om te wijzigen';
-                        block.addEventListener('click', (e) => {
-                            if (e.target.closest('.delete-booking-btn')) return;
-                            openEditBookingModal(booking.id);
+                            row.appendChild(cell);
                         });
-                    }
 
-                    dayColumn.appendChild(block);
-                });
+                        dayColumn.appendChild(row);
+                    });
+
+                    // Draw blocks on the day column (lane layer), not inside .past cells
+                    visibleRooms.forEach((room, roomIdx) => {
+                        weekBookings
+                            .filter(b => b.booking_date === dateStr && bookingMatchesRoom(b, room.id))
+                            .forEach(booking => {
+                                dayColumn.appendChild(createBookingBlockElement(booking, {
+                                    laneIndex: roomIdx,
+                                    laneCount: roomCount,
+                                }));
+                            });
+                    });
+                } else {
+                    const filterRoomId = visibleRooms[0]?.id || selectedRoomFilterId || null;
+                    const dayRoomBookings = weekBookings.filter(b =>
+                        b.booking_date === dateStr && bookingMatchesRoom(b, filterRoomId)
+                    );
+
+                    timeSlots.forEach((time, slotIdx) => {
+                        const cell = document.createElement('div');
+                        const hour = parseInt(time.split(':')[0], 10);
+                        const isWorkHours = hour >= 8 && hour < 17;
+                        const isWholeHour = time.endsWith(':00');
+                        const occupied = filterRoomId
+                            ? dayRoomBookings.some(b => isSlotOccupiedByBooking(time, b))
+                            : false;
+
+                        cell.className = `time-cell ${isWorkHours ? 'work-hours' : 'outside-hours'} ${cellPast ? 'past' : ''} ${occupied ? 'has-booking' : ''}`;
+                        cell.dataset.date = dateStr;
+                        cell.dataset.time = time;
+                        if (filterRoomId) cell.dataset.roomId = filterRoomId;
+                        cell.style.height = `${CELL_HEIGHT}px`;
+                        if (isWholeHour) {
+                            cell.style.borderBottom = '1px solid rgba(255, 255, 255, 0.14)';
+                        }
+
+                        if (!cellPast && !occupied) {
+                            cell.addEventListener('click', () => handleCellClick(dateStr, time, filterRoomId));
+                        }
+
+                        dayColumn.appendChild(cell);
+                    });
+
+                    dayRoomBookings.forEach(booking => {
+                        dayColumn.appendChild(createBookingBlockElement(booking));
+                    });
+                }
 
                 bodySection.appendChild(dayColumn);
             });
 
             gridEl.appendChild(bodySection);
+            updateCellSelection();
 
-            // Scroll to 8:00 AM (slot index 4 from 6:00)
             setTimeout(() => {
                 const container = document.getElementById('weekGridContainer');
                 const scrollToSlot = getSlotIndex('08:00');
@@ -3358,17 +3617,20 @@
             }
         }
 
-        // Click selection
-        function handleCellClick(dateStr, time) {
-            const cellIdx = selectedCells.findIndex(c => c.date === dateStr && c.time === time);
+        // Click selection (roomId keeps multi-room lanes independent)
+        function handleCellClick(dateStr, time, roomId = null) {
+            const roomKey = roomId || null;
+            const cellIdx = selectedCells.findIndex(c =>
+                c.date === dateStr && c.time === time && (c.roomId || null) === roomKey
+            );
 
             if (cellIdx !== -1) {
                 selectedCells.splice(cellIdx, 1);
             } else {
                 if (selectedCells.length === 0) {
-                    selectedCells = [{ date: dateStr, time }];
-                } else if (selectedCells[0].date !== dateStr) {
-                    selectedCells = [{ date: dateStr, time }];
+                    selectedCells = [{ date: dateStr, time, roomId: roomKey }];
+                } else if (selectedCells[0].date !== dateStr || (selectedCells[0].roomId || null) !== roomKey) {
+                    selectedCells = [{ date: dateStr, time, roomId: roomKey }];
                 } else {
                     const currentTimeIdx = timeSlots.indexOf(time);
                     const timeIndices = selectedCells.map(c => timeSlots.indexOf(c.time));
@@ -3376,7 +3638,7 @@
                     const maxIdx = Math.max(...timeIndices);
 
                     if (currentTimeIdx === minIdx - 1 || currentTimeIdx === maxIdx + 1) {
-                        selectedCells.push({ date: dateStr, time });
+                        selectedCells.push({ date: dateStr, time, roomId: roomKey });
                     } else {
                         showToast('Selecteer alleen aaneengesloten tijdslots', 'error');
                         return;
@@ -3392,14 +3654,16 @@
             document.querySelectorAll('.time-cell').forEach(cell => {
                 const date = cell.dataset.date;
                 const time = cell.dataset.time;
-                const isSelected = selectedCells.some(c => c.date === date && c.time === time);
+                const roomKey = cell.dataset.roomId || null;
+                const isSelected = selectedCells.some(c =>
+                    c.date === date && c.time === time && (c.roomId || null) === roomKey
+                );
                 cell.classList.toggle('selected', isSelected);
             });
 
             const floatingAction = document.getElementById('floatingAction');
             const selectionBadge = document.getElementById('selectionBadge');
 
-            // Always show floating action when cells are selected
             if (selectedCells.length > 0) {
                 floatingAction.classList.add('show');
                 selectionBadge.textContent = `${selectedCells.length} tijdslot${selectedCells.length !== 1 ? 's' : ''} geselecteerd`;
@@ -3675,7 +3939,10 @@
             }
 
             populateTimeSelects(startTime, endTime);
-            fillBookingModalRooms(null);
+            const preselectedRoomId = (selectedCells[0] && selectedCells[0].roomId)
+                || selectedRoomFilterId
+                || null;
+            fillBookingModalRooms(preselectedRoomId);
             bindBookingModalDurationListeners();
             calculateBookingDuration();
             document.getElementById('bookingModal').classList.add('show');
