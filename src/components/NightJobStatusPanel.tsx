@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle, AlertTriangle, XCircle, Zap, Clock } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
   formatNightJobDateTime,
+  SCHEDULED_JOBS_CHANGED_EVENT,
   summarizeNightJobs,
   type NightJobHealth,
   type NightJobRow,
@@ -55,21 +56,20 @@ export function NightJobStatusPanel({ onNavigateToAutomations, isActive = true }
   const [summary, setSummary] = useState<NightJobSummary | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const userCollapsedRef = useRef(false);
 
   useEffect(() => {
-    if (!isActive) return;
-
     let cancelled = false;
 
-    const applySummary = (rows: NightJobRow[]) => {
+    const applySummary = (rows: NightJobRow[], autoExpand: boolean) => {
       const next = summarizeNightJobs(rows);
       setSummary(next);
-      if (next.health === 'error' || next.health === 'stale') {
+      if (autoExpand && !userCollapsedRef.current && (next.health === 'error' || next.health === 'stale')) {
         setExpanded(true);
       }
     };
 
-    const load = async () => {
+    const load = async (autoExpand: boolean) => {
       const { data, error } = await supabase
         .from('scheduled_jobs')
         .select('job_type, last_run_at, next_run_at, is_enabled, last_run_status, last_error')
@@ -90,19 +90,34 @@ export function NightJobStatusPanel({ onNavigateToAutomations, isActive = true }
           return;
         }
         setLoadError(false);
-        applySummary(fallback.data as NightJobRow[]);
+        applySummary(fallback.data as NightJobRow[], autoExpand);
         return;
       }
 
       setLoadError(false);
-      applySummary((data || []) as NightJobRow[]);
+      applySummary((data || []) as NightJobRow[], autoExpand);
     };
 
-    load();
+    // Always listen: Overzicht stays mounted (display:none), so toggles in
+    // Automatiseringen must refresh this panel even while inactive.
+    const onJobsChanged = () => {
+      load(false);
+    };
+    window.addEventListener(SCHEDULED_JOBS_CHANGED_EVENT, onJobsChanged);
+
+    if (!isActive) {
+      return () => {
+        cancelled = true;
+        window.removeEventListener(SCHEDULED_JOBS_CHANGED_EVENT, onJobsChanged);
+      };
+    }
+
+    userCollapsedRef.current = false;
+    load(true);
 
     const refreshIfVisible = () => {
       if (document.visibilityState === 'visible') {
-        load();
+        load(false);
       }
     };
 
@@ -110,12 +125,13 @@ export function NightJobStatusPanel({ onNavigateToAutomations, isActive = true }
     document.addEventListener('visibilitychange', refreshIfVisible);
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        load();
+        load(false);
       }
     }, REFRESH_INTERVAL_MS);
 
     return () => {
       cancelled = true;
+      window.removeEventListener(SCHEDULED_JOBS_CHANGED_EVENT, onJobsChanged);
       window.removeEventListener('focus', refreshIfVisible);
       document.removeEventListener('visibilitychange', refreshIfVisible);
       window.clearInterval(intervalId);
@@ -137,8 +153,10 @@ export function NightJobStatusPanel({ onNavigateToAutomations, isActive = true }
   if (!summary) return null;
 
   const tone = healthTone[summary.health];
-  const enabledJobs = summary.jobs.filter((job) => job.is_enabled);
-  const showExpand = enabledJobs.length > 0;
+  const detailJobs = summary.health === 'idle'
+    ? summary.jobs
+    : summary.jobs.filter((job) => job.is_enabled);
+  const showExpand = detailJobs.length > 0;
 
   return (
     <div className={`bg-dark-900 rounded-lg border ${tone.border} mb-6 overflow-hidden`}>
@@ -158,7 +176,13 @@ export function NightJobStatusPanel({ onNavigateToAutomations, isActive = true }
           {showExpand && (
             <button
               type="button"
-              onClick={() => setExpanded((v) => !v)}
+              onClick={() => {
+                setExpanded((v) => {
+                  const next = !v;
+                  if (!next) userCollapsedRef.current = true;
+                  return next;
+                });
+              }}
               className="text-xs text-gray-400 hover:text-gray-200 px-2 py-1 rounded transition-colors"
             >
               {expanded ? 'Verberg' : 'Details'}
@@ -179,7 +203,7 @@ export function NightJobStatusPanel({ onNavigateToAutomations, isActive = true }
 
       {expanded && (
         <div className="border-t border-dark-800 divide-y divide-dark-800">
-          {enabledJobs.map((job) => (
+          {detailJobs.map((job) => (
             <div key={job.job_type} className="px-4 sm:px-5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
               <p className="text-gray-200 font-medium min-w-[10rem] flex-1">{job.label}</p>
               <span className={`text-[11px] px-2 py-0.5 rounded-full border font-medium ${

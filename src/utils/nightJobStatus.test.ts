@@ -1,5 +1,6 @@
 import {
   formatNightJobDateTime,
+  isNightJobEnabled,
   nightJobLabel,
   STALE_GRACE_MS,
   summarizeNightJobs,
@@ -13,6 +14,14 @@ function assert(condition: unknown, message: string): asserts condition {
 assert(nightJobLabel('generate_monthly_invoices') === 'Maandhuurfacturen', 'rent label');
 assert(nightJobLabel('generate_meeting_room_invoices') === 'Zaalfacturen', 'meeting label');
 assert(nightJobLabel('unknown_job') === 'unknown_job', 'fallback label');
+
+assert(isNightJobEnabled(true) === true, 'true enabled');
+assert(isNightJobEnabled(false) === false, 'false disabled');
+assert(isNightJobEnabled('false') === false, 'string false is not enabled');
+assert(isNightJobEnabled('true') === false, 'string true is not enabled');
+assert(isNightJobEnabled(1) === true, 'numeric 1 enabled');
+assert(isNightJobEnabled(0) === false, 'numeric 0 disabled');
+assert(isNightJobEnabled(null) === false, 'null disabled');
 
 const base: NightJobRow = {
   job_type: 'complete_past_bookings',
@@ -28,6 +37,7 @@ const now = new Date('2026-11-30T12:00:00.000Z');
 const ok = summarizeNightJobs([base], now);
 assert(ok.health === 'ok', 'healthy jobs are ok');
 assert(ok.headline === 'Nachttaken OK', 'ok headline');
+assert(ok.detail.includes('1 actief'), 'ok detail names active count');
 assert(ok.latestRunAt === base.last_run_at, 'latest run');
 assert(ok.jobs[0].status === 'ok', 'display status ok');
 
@@ -61,7 +71,14 @@ const idle = summarizeNightJobs([
   { ...base, is_enabled: false },
 ], now);
 assert(idle.health === 'idle', 'all disabled is idle');
+assert(idle.headline === 'Nachttaken uit', 'idle headline says off');
+assert(idle.detail.includes('Automatiseringen'), 'idle points to toggles');
 assert(idle.jobs[0].status === 'disabled', 'disabled display');
+
+const stringFalse = summarizeNightJobs([
+  { ...base, is_enabled: 'false' as unknown as boolean },
+], now);
+assert(stringFalse.health === 'idle', 'string false must not show OK');
 
 const unknown = summarizeNightJobs([
   { ...base, last_run_status: null },
