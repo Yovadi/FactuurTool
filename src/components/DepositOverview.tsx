@@ -47,6 +47,8 @@ type OverviewRow = {
 
 type DepositOverviewProps = {
   isActive?: boolean;
+  /** After a borg concept exists, send the user to Openstaand where drafts are listed. */
+  onOpenConcepts?: () => void;
 };
 
 const euro = (value: number) =>
@@ -92,7 +94,7 @@ function statusLabel(invoice: BorgInvoice | null, paid: number, agreed: number):
   return { text: 'Verstuurd', className: 'bg-blue-900/50 text-blue-300' };
 }
 
-export function DepositOverview({ isActive = true }: DepositOverviewProps) {
+export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOverviewProps) {
   const [rows, setRows] = useState<OverviewRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [creatingId, setCreatingId] = useState<string | null>(null);
@@ -114,11 +116,15 @@ export function DepositOverview({ isActive = true }: DepositOverviewProps) {
     `;
     let leaseResult = await supabase.from('leases').select(leaseSelect);
     if (leaseResult.error) {
+      // Older DBs without deposit_amount still load the overview; amounts then come from existing borg invoices.
       leaseResult = await supabase.from('leases').select(`
         id, tenant_id, status, start_date, end_date,
         tenant:tenants(company_name, name),
         lease_spaces(space:office_spaces(space_number))
       `);
+    }
+    if (leaseResult.error) {
+      console.error('Error loading leases for deposit overview:', leaseResult.error);
     }
 
     const { data: invoiceRows } = await supabase
@@ -233,7 +239,7 @@ export function DepositOverview({ isActive = true }: DepositOverviewProps) {
       }
 
       const monthLabel = new Date(`${target.invoiceMonth}-01T00:00:00`).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
-      showToast(`Borgfactuur ${invoiceNumber} voor ${monthLabel} staat als concept. Verstuur deze via Facturen.`, 'success');
+      showToast(`Borgfactuur ${invoiceNumber} voor ${monthLabel} staat als concept. Verstuur deze via Openstaand.`, 'success');
       await load();
     } catch (error) {
       console.error('Error creating deposit invoice:', error);
@@ -338,10 +344,20 @@ export function DepositOverview({ isActive = true }: DepositOverviewProps) {
                               {creatingId === row.lease.id ? 'Bezig...' : 'Borgfactuur maken'}
                             </button>
                           </div>
+                        ) : row.invoice?.status === 'draft' ? (
+                          onOpenConcepts ? (
+                            <button
+                              type="button"
+                              onClick={onOpenConcepts}
+                              className="px-3 py-1.5 text-sm text-amber-300 border border-amber-700/60 rounded-lg hover:bg-amber-900/30"
+                            >
+                              Verstuur via Openstaand
+                            </button>
+                          ) : (
+                            <span className="text-xs text-gray-500">Verstuur via Openstaand</span>
+                          )
                         ) : (
-                          <span className="text-xs text-gray-500">
-                            {row.invoice?.status === 'draft' ? 'Verstuur via Facturen' : ''}
-                          </span>
+                          <span className="text-xs text-gray-500" />
                         )}
                       </td>
                     </tr>

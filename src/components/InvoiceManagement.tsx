@@ -16,6 +16,7 @@ import { getLocalRootFolderPath } from '../utils/localSettings';
 import { syncInvoicePDFs, buildInvoiceFolderPath } from '../utils/invoicePdfSync';
 import { billableBeforeDiscount, billableUnitPrice, billedCatalogRent, billedLeaseMonthly, billedLeaseSpaceMonthly, monthlyLineFromTotal, summarizeMeetingInvoice } from '../utils/zeroVatPrice';
 import { isBorgfactuurNote, isLeaseEligibleForInvoiceMonth, resolveDepositInvoice, resolveLeaseInvoiceTarget, shiftYearMonth } from '../utils/leaseInvoiceEligibility';
+import { partitionInvoiceLists } from '../utils/invoiceListPartition';
 import { addBusinessDays } from '../utils/businessClock';
 import { getCurrentDateString } from '../utils/dateHelpers';
 import { amsterdamCalendar } from '../utils/amsterdamCalendar';
@@ -3251,13 +3252,9 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             return result;
           };
 
-          const allDraftInvoices = applyFilters(
-            invoices.filter(inv => inv.status === 'draft')
-          ).sort(sortByInvoiceNumber);
-
-          const allOpenInvoices = applyFilters(
-            invoices.filter(inv => inv.status !== 'paid' && inv.status !== 'draft' && inv.status !== 'credited')
-          ).sort(sortByInvoiceNumber);
+          const partitioned = partitionInvoiceLists(invoices);
+          const allDraftInvoices = applyFilters(partitioned.drafts).sort(sortByInvoiceNumber);
+          const allOpenInvoices = applyFilters(partitioned.open).sort(sortByInvoiceNumber);
 
           const uniqueCustomers = Array.from(
             new Map(
@@ -3511,9 +3508,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             );
           };
 
-          return (
-            <div className="flex-1 min-h-0 flex flex-col gap-4">
-              {!onlyOpenInvoices && (
+          const filterBar = (
               <div className="flex flex-wrap items-center gap-3 bg-dark-900 rounded-lg border border-dark-700 px-4 py-3">
                 <div className="flex items-center gap-2 text-gray-400">
                   <Filter size={16} />
@@ -3556,19 +3551,25 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                   <Download size={16} />
                   CSV
                 </button>
-                <button
-                  onClick={() => setShowForm(true)}
-                  className="flex items-center gap-2 px-3 py-1.5 bg-gold-500 text-white text-sm font-medium rounded-lg hover:bg-gold-400 transition-colors"
-                >
-                  <Plus size={16} />
-                  Nieuwe Factuur
-                </button>
+                {!onlyOpenInvoices && (
+                  <button
+                    onClick={() => setShowForm(true)}
+                    className="flex items-center gap-2 px-3 py-1.5 bg-gold-500 text-white text-sm font-medium rounded-lg hover:bg-gold-400 transition-colors"
+                  >
+                    <Plus size={16} />
+                    Nieuwe Factuur
+                  </button>
+                )}
               </div>
-              )}
+          );
+
+          return (
+            <div className="flex-1 min-h-0 flex flex-col gap-4">
+              {!onlyOpenInvoices && filterBar}
 
               {!onlyOpenInvoices && renderInvoiceSection({
                 title: 'Concept Facturen',
-                subtitle: embeddedDrafts ? 'Alle concepten, ook van andere maanden. Open een factuur om te controleren en te versturen.' : undefined,
+                subtitle: embeddedDrafts ? 'Alle concepten, ook van andere maanden. Open een factuur om te controleren en te versturen. Borgfacturen staan hier zodra je ze op Borg hebt gemaakt.' : undefined,
                 accentClass: 'border-emerald-500',
                 list: internalDraftInvoices,
                 page: draftPage,
@@ -3618,6 +3619,36 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                 onPageSizeChange: (size) => { setExternalOpenPageSize(size); setExternalOpenPage(1); },
                 emptyText: 'Geen externe facturen',
                 kind: 'open',
+                grow: false,
+              })}
+
+              {onlyOpenInvoices && filterBar}
+
+              {onlyOpenInvoices && renderInvoiceSection({
+                title: 'Concept Facturen',
+                subtitle: 'Nog niet verstuurd, inclusief borgfacturen. Open een factuur om te controleren en te versturen.',
+                accentClass: 'border-emerald-500',
+                list: internalDraftInvoices,
+                page: draftPage,
+                pageSize: draftPageSize,
+                onPageChange: setDraftPage,
+                onPageSizeChange: (size) => { setDraftPageSize(size); setDraftPage(1); },
+                emptyText: 'Geen concept facturen',
+                kind: 'draft',
+                grow: true,
+              })}
+
+              {onlyOpenInvoices && renderInvoiceSection({
+                title: 'Externe concepten',
+                subtitle: 'Conceptfacturen voor externe huurders.',
+                accentClass: 'border-blue-500',
+                list: externalDraftInvoices,
+                page: externalDraftPage,
+                pageSize: externalDraftPageSize,
+                onPageChange: setExternalDraftPage,
+                onPageSizeChange: (size) => { setExternalDraftPageSize(size); setExternalDraftPage(1); },
+                emptyText: 'Geen externe concepten',
+                kind: 'draft',
                 grow: false,
               })}
 

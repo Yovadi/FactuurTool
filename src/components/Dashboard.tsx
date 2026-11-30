@@ -287,8 +287,12 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNaviga
 
     const sortByInvoiceNumber = (a: Invoice, b: Invoice) => (a.invoice_number || '').localeCompare(b.invoice_number || '');
     const draftInvoicesData = (invoices?.filter(inv => inv.status === 'draft') || []).sort(sortByInvoiceNumber);
+    // Openstaand on the dashboard is only sent (not yet due). Draft borgfacturen stay under Concept.
     const outstandingInvoicesData = (invoices?.filter(inv => inv.status === 'sent' && inv.due_date >= todayStr) || []).sort(sortByInvoiceNumber);
-    const overdueInvoicesData = (invoices?.filter(inv => inv.status !== 'paid' && inv.status !== 'credited' && inv.due_date < todayStr) || []).sort(sortByInvoiceNumber);
+    // Achterstallig excludes drafts: a new borg concept is not yet an overdue receivable.
+    const overdueInvoicesData = (invoices?.filter(inv =>
+      inv.status !== 'paid' && inv.status !== 'credited' && inv.status !== 'draft' && inv.due_date < todayStr
+    ) || []).sort(sortByInvoiceNumber);
 
     const overdueAmt = overdueInvoicesData.reduce((sum, inv) => sum + Number(inv.amount), 0);
     const draftAmt = draftInvoicesData.reduce((sum, inv) => sum + Number(inv.amount), 0);
@@ -697,29 +701,38 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNaviga
                   </div>
                 </button>
                 {draftExpanded && (
-                  <div className="border-t border-amber-800/30 divide-y divide-dark-700/20">
-                    {draftInvoices.map((inv) => {
-                      const customerName = inv.tenant_id
-                        ? (inv.tenants?.company_name || 'Onbekende huurder')
-                        : (inv.external_customers?.company_name || 'Externe klant');
-                      return (
-                        <div
-                          key={inv.invoice_number}
-                          onClick={() => onNavigateToDebtors?.('te-factureren')}
-                          className="px-4 py-2 flex items-center justify-between cursor-pointer hover:bg-amber-900/20 transition-colors"
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <FileText size={12} className="text-amber-400" />
-                            <span className="text-xs text-gray-300">{inv.invoice_number}</span>
-                            <span className="text-xs text-gray-400">{customerName}</span>
-                            <InvoiceKindBadge invoice={inv} />
-                          </div>
-                          <span className="text-xs font-medium text-amber-400">
-                            {'\u20AC'}{Number(inv.amount).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </span>
+                  <div className="border-t border-amber-800/30">
+                    {groupInvoicesByKind(draftInvoices).map((group) => (
+                      <div key={group.kind}>
+                        <div className="px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400 bg-dark-800/50">
+                          {dashboardInvoiceKindLabel(group.kind)} · {euro(group.items.reduce((sum, inv) => sum + Number(inv.amount), 0))}
                         </div>
-                      );
-                    })}
+                        <div className="divide-y divide-dark-700/20">
+                          {group.items.map((inv) => {
+                            const customerName = inv.tenant_id
+                              ? (inv.tenants?.company_name || 'Onbekende huurder')
+                              : (inv.external_customers?.company_name || 'Externe klant');
+                            return (
+                              <div
+                                key={inv.invoice_number}
+                                onClick={() => onNavigateToDebtors?.('outstanding')}
+                                className="px-4 py-2 flex items-center justify-between cursor-pointer hover:bg-amber-900/20 transition-colors"
+                              >
+                                <div className="flex items-center gap-2.5">
+                                  <FileText size={12} className="text-amber-400" />
+                                  <span className="text-xs text-gray-300">{inv.invoice_number}</span>
+                                  <span className="text-xs text-gray-400">{customerName}</span>
+                                  <InvoiceKindBadge invoice={inv} />
+                                </div>
+                                <span className="text-xs font-medium text-amber-400">
+                                  {'\u20AC'}{Number(inv.amount).toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
