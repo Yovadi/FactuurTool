@@ -2777,6 +2777,7 @@
             return time.substring(0, 5);
         }
 
+        // Start placement: floor to grid; clamp into visible slots
         function getSlotIndex(time) {
             const normalized = normalizeTime(time);
             const idx = timeSlots.indexOf(normalized);
@@ -2786,10 +2787,19 @@
             return Math.max(0, Math.min(timeSlots.length - 1, Math.floor(minutesSinceStart / 30)));
         }
 
-        // Occupancy / placement use floored 30-min slots (not raw :15/:45 wall times)
+        // Exclusive end index may equal timeSlots.length (e.g. 22:00) so the last cell stays covered
+        function getExclusiveEndSlotIndex(time) {
+            const normalized = normalizeTime(time);
+            const exact = timeSlots.indexOf(normalized);
+            if (exact !== -1) return exact;
+            const [h, m] = normalized.split(':').map(Number);
+            const minutesSinceStart = (h - 6) * 60 + m;
+            return Math.max(0, Math.min(timeSlots.length, Math.ceil(minutesSinceStart / 30)));
+        }
+
         function getBookingSlotRange(booking) {
             const startIdx = getSlotIndex(booking.start_time);
-            const endIdx = Math.max(getSlotIndex(booking.end_time), startIdx + 1);
+            const endIdx = Math.max(getExclusiveEndSlotIndex(booking.end_time), startIdx + 1);
             return { startIdx, endIdx };
         }
 
@@ -2798,8 +2808,15 @@
             return endIdx - startIdx;
         }
 
-        function isSlotOccupiedByBooking(slotIdx, booking) {
+        // Match staff BookingCalendar: wall-clock slot start vs booking start/end
+        function isSlotOccupiedByBooking(slotTime, booking) {
+            const time = normalizeTime(slotTime);
+            const start = normalizeTime(booking.start_time);
+            const end = normalizeTime(booking.end_time);
+            if (time >= start && time < end) return true;
+            // Also cover floored start slot for :15/:45 starts (drawn earlier than wall-clock)
             const { startIdx, endIdx } = getBookingSlotRange(booking);
+            const slotIdx = timeSlots.indexOf(time);
             return slotIdx >= startIdx && slotIdx < endIdx;
         }
 
@@ -3411,7 +3428,7 @@
                             const roomBookings = weekBookings.filter(b =>
                                 b.booking_date === dateStr && bookingMatchesRoom(b, room.id)
                             );
-                            const occupied = roomBookings.some(b => isSlotOccupiedByBooking(slotIdx, b));
+                            const occupied = roomBookings.some(b => isSlotOccupiedByBooking(time, b));
 
                             const cell = document.createElement('div');
                             cell.className = `time-cell room-lane ${isWorkHours ? 'work-hours' : 'outside-hours'} ${cellPast ? 'past' : ''} ${occupied ? 'has-booking' : ''}`;
@@ -3456,7 +3473,7 @@
                         const isWorkHours = hour >= 8 && hour < 17;
                         const isWholeHour = time.endsWith(':00');
                         const occupied = filterRoomId
-                            ? dayRoomBookings.some(b => isSlotOccupiedByBooking(slotIdx, b))
+                            ? dayRoomBookings.some(b => isSlotOccupiedByBooking(time, b))
                             : false;
 
                         cell.className = `time-cell ${isWorkHours ? 'work-hours' : 'outside-hours'} ${cellPast ? 'past' : ''} ${occupied ? 'has-booking' : ''}`;
