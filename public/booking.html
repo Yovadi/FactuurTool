@@ -982,12 +982,21 @@
             border: 1.5px solid rgba(212, 175, 55, 0.6);
         }
 
+        /* Overlay tint so hover stays visible on both light and dark column bases */
         .time-cell:hover:not(.past):not(.has-booking) {
-            background-color: rgba(212, 175, 55, 0.06);
+            background-image: linear-gradient(
+                rgba(212, 175, 55, 0.22),
+                rgba(212, 175, 55, 0.22)
+            );
+            box-shadow: inset 0 0 0 1px rgba(212, 175, 55, 0.35);
         }
 
         .time-cell.dragging-over {
-            background-color: rgba(16, 185, 129, 0.15);
+            background-image: linear-gradient(
+                rgba(16, 185, 129, 0.2),
+                rgba(16, 185, 129, 0.2)
+            );
+            box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.4);
         }
 
         .booking-block {
@@ -1387,6 +1396,29 @@
         .btn-secondary:hover:not(:disabled) {
             background-color: #4A4A4F;
             color: #F3F4F6;
+        }
+
+        .btn-danger {
+            background: rgba(220, 38, 38, 0.18);
+            color: #FCA5A5;
+            border: 1px solid rgba(220, 38, 38, 0.35);
+            flex: 1;
+        }
+
+        .btn-danger:hover:not(:disabled) {
+            background: rgba(220, 38, 38, 0.3);
+            color: #FECACA;
+        }
+
+        .confirm-modal-message {
+            font-size: 0.9375rem;
+            color: #D1D5DB;
+            line-height: 1.55;
+            margin: 0;
+        }
+
+        #confirmModal {
+            z-index: 120;
         }
 
         .btn-group {
@@ -2715,6 +2747,30 @@
                     <button type="submit" class="btn btn-primary" id="recurringSubmitBtn">Boekingen Aanmaken</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- Confirm Modal (in-app replacement for browser confirm) -->
+    <div id="confirmModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitleText">
+        <div class="modal-content" style="max-width: 420px;">
+            <div class="modal-header">
+                <h3 class="modal-title" id="confirmModalTitle">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="12" y1="8" x2="12" y2="12"></line>
+                        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                    </svg>
+                    <span id="confirmModalTitleText">Bevestigen</span>
+                </h3>
+                <button type="button" class="modal-close" onclick="closeConfirmModal(false)" aria-label="Sluiten">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="confirmModalMessage" class="confirm-modal-message"></p>
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-secondary" id="confirmModalCancelBtn" onclick="closeConfirmModal(false)">Annuleren</button>
+                <button type="button" class="btn btn-primary" id="confirmModalConfirmBtn" onclick="closeConfirmModal(true)">Bevestigen</button>
+            </div>
         </div>
     </div>
 
@@ -4098,6 +4154,44 @@
             roomEl.onchange = calculateBookingDuration;
         }
 
+        // In-app confirm (same modal pattern as booking create — no browser confirm/alert)
+        let confirmDialogResolve = null;
+
+        function showConfirmDialog({
+            title = 'Bevestigen',
+            message = '',
+            confirmLabel = 'Bevestigen',
+            cancelLabel = 'Annuleren',
+            danger = false
+        } = {}) {
+            return new Promise((resolve) => {
+                if (confirmDialogResolve) {
+                    confirmDialogResolve(false);
+                    confirmDialogResolve = null;
+                }
+                document.getElementById('confirmModalTitleText').textContent = title;
+                document.getElementById('confirmModalMessage').textContent = message;
+                const confirmBtn = document.getElementById('confirmModalConfirmBtn');
+                const cancelBtn = document.getElementById('confirmModalCancelBtn');
+                confirmBtn.textContent = confirmLabel;
+                confirmBtn.className = danger ? 'btn btn-danger' : 'btn btn-primary';
+                cancelBtn.textContent = cancelLabel;
+                confirmDialogResolve = resolve;
+                document.getElementById('confirmModal').classList.add('show');
+            });
+        }
+
+        function closeConfirmModal(result) {
+            document.getElementById('confirmModal').classList.remove('show');
+            if (confirmDialogResolve) {
+                const resolve = confirmDialogResolve;
+                confirmDialogResolve = null;
+                resolve(!!result);
+            }
+        }
+
+        window.closeConfirmModal = closeConfirmModal;
+
         // Booking modal
         function openBookingModal() {
             editingBookingId = null;
@@ -4254,7 +4348,13 @@
                     showToast('Dit tijdslot is al bezet. Kies een andere tijd of zaal.', 'error');
                     return;
                 }
-                if (confirm('Dit tijdslot is al bezet. Op de wachtlijst zetten?')) {
+                const joinWaitlist = await showConfirmDialog({
+                    title: 'Tijdslot bezet',
+                    message: 'Dit tijdslot is al bezet. Op de wachtlijst zetten?',
+                    confirmLabel: 'Op wachtlijst',
+                    cancelLabel: 'Sluiten'
+                });
+                if (joinWaitlist) {
                     const wait = await sb.from('booking_waiting_list').insert({
                         space_id: roomId,
                         tenant_id: authenticatedUser.userType === 'tenant' ? authenticatedUser.id : null,
@@ -4314,23 +4414,31 @@
             } catch (error) {
                 console.error('Booking mutate error:', error);
                 const overlap = error.status === 409 || /al bezet|al geboekt|overlap/i.test(error.message || '');
-                if (!isEdit && overlap && confirm('Dit tijdslot is al bezet. Op de wachtlijst zetten?')) {
-                    const wait = await sb.from('booking_waiting_list').insert({
-                        space_id: roomId,
-                        tenant_id: authenticatedUser.userType === 'tenant' ? authenticatedUser.id : null,
-                        external_customer_id: authenticatedUser.userType === 'external' ? authenticatedUser.id : null,
-                        booking_date: bookingDate,
-                        start_time: startTime,
-                        end_time: endTime,
-                        status: 'waiting',
+                if (!isEdit && overlap) {
+                    const joinWaitlist = await showConfirmDialog({
+                        title: 'Tijdslot bezet',
+                        message: 'Dit tijdslot is al bezet. Op de wachtlijst zetten?',
+                        confirmLabel: 'Op wachtlijst',
+                        cancelLabel: 'Sluiten'
                     });
-                    if (wait.error) {
-                        showToast('Op de wachtlijst zetten lukte niet. Kies een ander tijdstip.', 'error');
-                    } else {
-                        showToast('Je staat op de wachtlijst voor dit tijdslot.', 'success');
-                        closeBookingModal();
+                    if (joinWaitlist) {
+                        const wait = await sb.from('booking_waiting_list').insert({
+                            space_id: roomId,
+                            tenant_id: authenticatedUser.userType === 'tenant' ? authenticatedUser.id : null,
+                            external_customer_id: authenticatedUser.userType === 'external' ? authenticatedUser.id : null,
+                            booking_date: bookingDate,
+                            start_time: startTime,
+                            end_time: endTime,
+                            status: 'waiting',
+                        });
+                        if (wait.error) {
+                            showToast('Op de wachtlijst zetten lukte niet. Kies een ander tijdstip.', 'error');
+                        } else {
+                            showToast('Je staat op de wachtlijst voor dit tijdslot.', 'success');
+                            closeBookingModal();
+                        }
+                        return;
                     }
-                    return;
                 }
                 showToast(
                     overlap
@@ -4397,9 +4505,14 @@
                 return;
             }
 
-            if (!confirm('Weet je zeker dat je deze boeking wilt annuleren?')) {
-                return;
-            }
+            const confirmed = await showConfirmDialog({
+                title: 'Boeking annuleren',
+                message: 'Weet je zeker dat je deze boeking wilt annuleren?',
+                confirmLabel: 'Annuleren',
+                cancelLabel: 'Terug',
+                danger: true
+            });
+            if (!confirmed) return;
 
             try {
                 await callBookingMutate('cancel', { booking_id: id });
@@ -4798,9 +4911,16 @@
             return renderBookingCard(booking, status);
         }
 
-        function confirmCancelBooking(bookingId) {
-            if (confirm('Weet je zeker dat je deze boeking wilt annuleren?')) {
-                cancelBooking(bookingId);
+        async function confirmCancelBooking(bookingId) {
+            const confirmed = await showConfirmDialog({
+                title: 'Boeking annuleren',
+                message: 'Weet je zeker dat je deze boeking wilt annuleren?',
+                confirmLabel: 'Annuleren',
+                cancelLabel: 'Terug',
+                danger: true
+            });
+            if (confirmed) {
+                await cancelBooking(bookingId);
             }
         }
 
