@@ -16,6 +16,7 @@ import { getLocalRootFolderPath } from '../utils/localSettings';
 import { syncInvoicePDFs, buildInvoiceFolderPath } from '../utils/invoicePdfSync';
 import { billableBeforeDiscount, billableUnitPrice, billedCatalogRent, billedLeaseMonthly, billedLeaseSpaceMonthly, monthlyLineFromTotal, summarizeMeetingInvoice } from '../utils/zeroVatPrice';
 import { isBorgfactuurNote, isLeaseEligibleForInvoiceMonth, resolveDepositInvoice, resolveLeaseInvoiceTarget, shiftYearMonth } from '../utils/leaseInvoiceEligibility';
+import { partitionInvoiceLists } from '../utils/invoiceListPartition';
 import { addBusinessDays } from '../utils/businessClock';
 import { getCurrentDateString } from '../utils/dateHelpers';
 import { amsterdamCalendar } from '../utils/amsterdamCalendar';
@@ -161,6 +162,8 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
     spaces: any[];
   } | null>(null);
   const [selectedInvoices, setSelectedInvoices] = useState<Set<string>>(new Set());
+  /** Bulk delete is scoped to the section that opened the confirm dialog. */
+  const [bulkDeleteIds, setBulkDeleteIds] = useState<string[]>([]);
   const [emailComposeData, setEmailComposeData] = useState<{
     to: string;
     toName: string;
@@ -1402,7 +1405,8 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
     }
 
     if (invoiceId === 'bulk') {
-      const idsToDelete = Array.from(selectedInvoices);
+      const idsToDelete = bulkDeleteIds.length > 0 ? bulkDeleteIds : Array.from(selectedInvoices);
+      if (idsToDelete.length === 0) return;
 
       for (const id of idsToDelete) {
         const { error: itemsError } = await supabase
@@ -1428,10 +1432,12 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
         }
       }
 
-      await logAudit('invoice_deleted', 'invoice', Array.from(selectedInvoices).join(','));
+      const deleted = new Set(idsToDelete);
+      await logAudit('invoice_deleted', 'invoice', idsToDelete.join(','));
       setShowDeleteConfirm(null);
       setDeletePassword('');
       setDeleteError('');
+      setBulkDeleteIds([]);
       setPreviewInvoice(null);
 
       const electron = (window as any).electron;
@@ -1439,8 +1445,12 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
         electron.openPreviewWindow(null);
       }
 
-      setInvoices(prev => prev.filter(inv => !selectedInvoices.has(inv.id)));
-      setSelectedInvoices(new Set());
+      setInvoices(prev => prev.filter(inv => !deleted.has(inv.id)));
+      setSelectedInvoices(prev => {
+        const next = new Set(prev);
+        for (const id of idsToDelete) next.delete(id);
+        return next;
+      });
     } else {
       const { error: itemsError } = await supabase
         .from('invoice_line_items')
@@ -2735,19 +2745,23 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
     setSelectedInvoices(next);
   };
 
-  const handleBatchDelete = async () => {
-    if (selectedInvoices.size === 0) return;
+  const selectedIdsInList = (invoiceList: InvoiceWithDetails[]) =>
+    invoiceList.filter(inv => selectedInvoices.has(inv.id)).map(inv => inv.id);
+
+  const handleBatchDelete = (invoiceList: InvoiceWithDetails[]) => {
+    const scopeIds = selectedIdsInList(invoiceList);
+    if (scopeIds.length === 0) return;
+    setBulkDeleteIds(scopeIds);
     setShowDeleteConfirm('bulk');
   };
 
-  const handleBatchStatusChange = async (newStatus: string) => {
-    if (selectedInvoices.size === 0) return;
+  const handleBatchStatusChange = async (newStatus: string, invoiceList: InvoiceWithDetails[]) => {
+    const scopeIds = selectedIdsInList(invoiceList);
+    if (scopeIds.length === 0) return;
 
-    if (!(await askConfirm(`Weet je zeker dat je ${selectedInvoices.size} facturen wilt markeren als ${getStatusLabel(newStatus)}?`))) return;
+    if (!(await askConfirm(`Weet je zeker dat je ${scopeIds.length} facturen wilt markeren als ${getStatusLabel(newStatus)}?`))) return;
 
-    const idsToUpdate = Array.from(selectedInvoices);
-
-    for (const id of idsToUpdate) {
+    for (const id of scopeIds) {
       await supabase
         .from('invoices')
         .update({ status: newStatus })
@@ -2755,7 +2769,11 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
     }
 
     await loadData();
-    setSelectedInvoices(new Set());
+    setSelectedInvoices(prev => {
+      const next = new Set(prev);
+      for (const id of scopeIds) next.delete(id);
+      return next;
+    });
   };
 
   if (loading) {
@@ -3251,13 +3269,9 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             return result;
           };
 
-          const allDraftInvoices = applyFilters(
-            invoices.filter(inv => inv.status === 'draft')
-          ).sort(sortByInvoiceNumber);
-
-          const allOpenInvoices = applyFilters(
-            invoices.filter(inv => inv.status !== 'paid' && inv.status !== 'draft' && inv.status !== 'credited')
-          ).sort(sortByInvoiceNumber);
+          const partitioned = partitionInvoiceLists(invoices);
+          const allDraftInvoices = applyFilters(partitioned.drafts).sort(sortByInvoiceNumber);
+          const allOpenInvoices = applyFilters(partitioned.open).sort(sortByInvoiceNumber);
 
           const uniqueCustomers = Array.from(
             new Map(
@@ -3435,7 +3449,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                         </div>
                         {section.kind === 'draft' ? (
                           <button
-                            onClick={() => handleBatchStatusChange('sent')}
+                            onClick={() => handleBatchStatusChange('sent', section.list)}
                             className="flex items-center gap-2 bg-amber-600 text-white px-3 py-1.5 rounded-lg hover:bg-amber-700 transition-colors text-sm"
                           >
                             <Send size={16} />
@@ -3443,7 +3457,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                           </button>
                         ) : (
                           <button
-                            onClick={() => handleBatchStatusChange('paid')}
+                            onClick={() => handleBatchStatusChange('paid', section.list)}
                             className="flex items-center gap-2 bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 transition-colors text-sm"
                           >
                             <CheckCircle size={16} />
@@ -3452,7 +3466,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                         )}
                         {section.kind !== 'openOnly' && (
                           <button
-                            onClick={handleBatchDelete}
+                            onClick={() => handleBatchDelete(section.list)}
                             className="flex items-center gap-2 bg-red-600 text-white px-3 py-1.5 rounded-lg hover:bg-red-700 transition-colors text-sm"
                           >
                             <Trash2 size={16} />
@@ -3511,9 +3525,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             );
           };
 
-          return (
-            <div className="flex-1 min-h-0 flex flex-col gap-4">
-              {!onlyOpenInvoices && (
+          const filterBar = (
               <div className="flex flex-wrap items-center gap-3 bg-dark-900 rounded-lg border border-dark-700 px-4 py-3">
                 <div className="flex items-center gap-2 text-gray-400">
                   <Filter size={16} />
@@ -3556,19 +3568,25 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                   <Download size={16} />
                   CSV
                 </button>
-                <button
-                  onClick={() => setShowForm(true)}
-                  className="flex items-center gap-2 px-3 py-1.5 bg-gold-500 text-white text-sm font-medium rounded-lg hover:bg-gold-400 transition-colors"
-                >
-                  <Plus size={16} />
-                  Nieuwe Factuur
-                </button>
+                {!onlyOpenInvoices && (
+                  <button
+                    onClick={() => setShowForm(true)}
+                    className="flex items-center gap-2 px-3 py-1.5 bg-gold-500 text-white text-sm font-medium rounded-lg hover:bg-gold-400 transition-colors"
+                  >
+                    <Plus size={16} />
+                    Nieuwe Factuur
+                  </button>
+                )}
               </div>
-              )}
+          );
+
+          return (
+            <div className="flex-1 min-h-0 flex flex-col gap-4">
+              {!onlyOpenInvoices && filterBar}
 
               {!onlyOpenInvoices && renderInvoiceSection({
                 title: 'Concept Facturen',
-                subtitle: embeddedDrafts ? 'Alle concepten, ook van andere maanden. Open een factuur om te controleren en te versturen.' : undefined,
+                subtitle: embeddedDrafts ? 'Alle concepten, ook van andere maanden. Open een factuur om te controleren en te versturen. Borgfacturen staan hier zodra je ze op Borg hebt gemaakt.' : undefined,
                 accentClass: 'border-emerald-500',
                 list: internalDraftInvoices,
                 page: draftPage,
@@ -3618,6 +3636,36 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                 onPageSizeChange: (size) => { setExternalOpenPageSize(size); setExternalOpenPage(1); },
                 emptyText: 'Geen externe facturen',
                 kind: 'open',
+                grow: false,
+              })}
+
+              {onlyOpenInvoices && filterBar}
+
+              {onlyOpenInvoices && renderInvoiceSection({
+                title: 'Concept Facturen',
+                subtitle: 'Nog niet verstuurd, inclusief borgfacturen. Open een factuur om te controleren en te versturen.',
+                accentClass: 'border-emerald-500',
+                list: internalDraftInvoices,
+                page: draftPage,
+                pageSize: draftPageSize,
+                onPageChange: setDraftPage,
+                onPageSizeChange: (size) => { setDraftPageSize(size); setDraftPage(1); },
+                emptyText: 'Geen concept facturen',
+                kind: 'draft',
+                grow: true,
+              })}
+
+              {onlyOpenInvoices && renderInvoiceSection({
+                title: 'Externe concepten',
+                subtitle: 'Conceptfacturen voor externe huurders.',
+                accentClass: 'border-blue-500',
+                list: externalDraftInvoices,
+                page: externalDraftPage,
+                pageSize: externalDraftPageSize,
+                onPageChange: setExternalDraftPage,
+                onPageSizeChange: (size) => { setExternalDraftPageSize(size); setExternalDraftPage(1); },
+                emptyText: 'Geen externe concepten',
+                kind: 'draft',
                 grow: false,
               })}
 
@@ -4064,7 +4112,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             </h3>
             <p className="text-gray-300 mb-4">
               {showDeleteConfirm === 'bulk'
-                ? `Weet je zeker dat je ${selectedInvoices.size} facturen wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.`
+                ? `Weet je zeker dat je ${bulkDeleteIds.length || selectedInvoices.size} facturen wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.`
                 : 'Weet je zeker dat je deze factuur wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.'
               }
             </p>
@@ -4094,6 +4142,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                   setShowDeleteConfirm(null);
                   setDeletePassword('');
                   setDeleteError('');
+                  setBulkDeleteIds([]);
                 }}
                 className="flex-1 px-4 py-2.5 border border-dark-600 text-gray-200 rounded-lg hover:bg-dark-700 transition-colors font-medium"
               >

@@ -91,7 +91,10 @@ export function DebiteurenTabs({
         )}
         {activeTab === 'borg' && (
           <div className="h-full overflow-y-auto">
-            <DepositOverview isActive={isActive && activeTab === 'borg'} />
+            <DepositOverview
+              isActive={isActive && activeTab === 'borg'}
+              onOpenConcepts={() => setActiveTab('outstanding')}
+            />
           </div>
         )}
         {activeTab === 'outstanding' && (
