@@ -4157,6 +4157,22 @@
         // In-app confirm (same modal pattern as booking create — no browser confirm/alert)
         let confirmDialogResolve = null;
         let confirmDialogPrevFocus = null;
+        // Enter/Space that opened the dialog must be released before they can confirm.
+        let confirmActivationArmed = false;
+        let confirmActivationKeyDown = false;
+        let confirmPendingFocusRestore = null;
+        const confirmHeldActivationKeys = new Set();
+
+        document.addEventListener('keydown', (event) => {
+            if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
+                confirmHeldActivationKeys.add(event.key);
+            }
+        }, true);
+        document.addEventListener('keyup', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                confirmHeldActivationKeys.delete(event.key);
+            }
+        }, true);
 
         function isConfirmModalOpen() {
             return document.getElementById('confirmModal')?.classList.contains('show');
@@ -4168,6 +4184,41 @@
             return Array.from(overlay.querySelectorAll(
                 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
             )).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        }
+
+        function isActivationKey(event) {
+            return event.key === 'Enter' || event.key === ' ';
+        }
+
+        function restoreConfirmFocus(prev) {
+            if (prev && typeof prev.focus === 'function' && document.contains(prev)) {
+                prev.focus();
+            }
+        }
+
+        function detachConfirmKeyListeners() {
+            document.removeEventListener('keydown', onConfirmModalKeydown, true);
+            document.removeEventListener('keyup', onConfirmModalKeyup, true);
+        }
+
+        function onConfirmModalKeyup(event) {
+            if (!isActivationKey(event)) return;
+
+            confirmActivationKeyDown = false;
+
+            if (isConfirmModalOpen()) {
+                // Fresh key press required before Enter/Space can confirm.
+                confirmActivationArmed = true;
+                return;
+            }
+
+            // Dialog closed while the opener key was still held — restore focus only after release.
+            if (confirmPendingFocusRestore) {
+                const prev = confirmPendingFocusRestore;
+                confirmPendingFocusRestore = null;
+                detachConfirmKeyListeners();
+                requestAnimationFrame(() => restoreConfirmFocus(prev));
+            }
         }
 
         function onConfirmModalKeydown(event) {
@@ -4182,21 +4233,31 @@
 
             // Keep Enter/Space on the focused modal control; block them from
             // re-activating the booking submit (or other) control behind the overlay.
-            if (event.key === 'Enter' || event.key === ' ') {
+            if (isActivationKey(event)) {
+                event.preventDefault();
+                event.stopPropagation();
+                confirmActivationKeyDown = true;
+
+                // Ignore held/repeated Enter from the opener (or any key-repeat).
+                if (event.repeat || !confirmActivationArmed) {
+                    const overlay = document.getElementById('confirmModal');
+                    if (!overlay.contains(document.activeElement)) {
+                        document.getElementById('confirmModalConfirmBtn')?.focus();
+                    }
+                    return;
+                }
+
                 const overlay = document.getElementById('confirmModal');
                 if (!overlay.contains(document.activeElement)) {
-                    event.preventDefault();
-                    event.stopPropagation();
                     document.getElementById('confirmModalConfirmBtn')?.focus();
                     return;
                 }
-                // Enter on a button activates it; stop bubbling so parent forms stay idle.
-                if (event.key === 'Enter' && document.activeElement?.tagName === 'BUTTON') {
-                    event.preventDefault();
-                    event.stopPropagation();
+
+                // Armed, non-repeat Enter/Space on a focused modal button activates it.
+                if (document.activeElement?.tagName === 'BUTTON') {
                     document.activeElement.click();
-                    return;
                 }
+                return;
             }
 
             if (event.key !== 'Tab') return;
@@ -4245,6 +4306,11 @@
                 confirmBtn.className = danger ? 'btn btn-danger' : 'btn btn-primary';
                 cancelBtn.textContent = cancelLabel;
                 confirmDialogResolve = resolve;
+                // If Enter/Space is already held (form submit), wait for keyup before confirming.
+                // Mouse-opened dialogs start armed so the first Enter works normally.
+                confirmActivationKeyDown = confirmHeldActivationKeys.size > 0;
+                confirmActivationArmed = !confirmActivationKeyDown;
+                confirmPendingFocusRestore = null;
                 confirmDialogPrevFocus = document.activeElement instanceof HTMLElement
                     ? document.activeElement
                     : null;
@@ -4255,6 +4321,7 @@
                 const overlay = document.getElementById('confirmModal');
                 overlay.classList.add('show');
                 document.addEventListener('keydown', onConfirmModalKeydown, true);
+                document.addEventListener('keyup', onConfirmModalKeyup, true);
                 // Focus confirm after paint so keyboard goes to the dialog, not the page behind.
                 requestAnimationFrame(() => {
                     confirmBtn.focus();
@@ -4270,9 +4337,18 @@
             confirmDialogResolve = null;
             const prev = confirmDialogPrevFocus;
             confirmDialogPrevFocus = null;
+            confirmActivationArmed = false;
             if (resolve) resolve(!!result);
-            if (prev && typeof prev.focus === 'function' && document.contains(prev)) {
-                requestAnimationFrame(() => prev.focus());
+
+            // If Enter/Space may still be held, defer focus restore until keyup so the opener is not re-fired.
+            if (prev && typeof prev.focus === 'function' && document.contains(prev) && confirmActivationKeyDown) {
+                confirmPendingFocusRestore = prev;
+                document.addEventListener('keyup', onConfirmModalKeyup, true);
+            } else {
+                document.removeEventListener('keyup', onConfirmModalKeyup, true);
+                confirmPendingFocusRestore = null;
+                confirmActivationKeyDown = false;
+                if (prev) requestAnimationFrame(() => restoreConfirmFocus(prev));
             }
         }
 
