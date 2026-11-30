@@ -162,6 +162,8 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
     spaces: any[];
   } | null>(null);
   const [selectedInvoices, setSelectedInvoices] = useState<Set<string>>(new Set());
+  /** Bulk delete is scoped to the section that opened the confirm dialog. */
+  const [bulkDeleteIds, setBulkDeleteIds] = useState<string[]>([]);
   const [emailComposeData, setEmailComposeData] = useState<{
     to: string;
     toName: string;
@@ -1403,7 +1405,8 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
     }
 
     if (invoiceId === 'bulk') {
-      const idsToDelete = Array.from(selectedInvoices);
+      const idsToDelete = bulkDeleteIds.length > 0 ? bulkDeleteIds : Array.from(selectedInvoices);
+      if (idsToDelete.length === 0) return;
 
       for (const id of idsToDelete) {
         const { error: itemsError } = await supabase
@@ -1429,10 +1432,12 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
         }
       }
 
-      await logAudit('invoice_deleted', 'invoice', Array.from(selectedInvoices).join(','));
+      const deleted = new Set(idsToDelete);
+      await logAudit('invoice_deleted', 'invoice', idsToDelete.join(','));
       setShowDeleteConfirm(null);
       setDeletePassword('');
       setDeleteError('');
+      setBulkDeleteIds([]);
       setPreviewInvoice(null);
 
       const electron = (window as any).electron;
@@ -1440,8 +1445,12 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
         electron.openPreviewWindow(null);
       }
 
-      setInvoices(prev => prev.filter(inv => !selectedInvoices.has(inv.id)));
-      setSelectedInvoices(new Set());
+      setInvoices(prev => prev.filter(inv => !deleted.has(inv.id)));
+      setSelectedInvoices(prev => {
+        const next = new Set(prev);
+        for (const id of idsToDelete) next.delete(id);
+        return next;
+      });
     } else {
       const { error: itemsError } = await supabase
         .from('invoice_line_items')
@@ -2736,19 +2745,23 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
     setSelectedInvoices(next);
   };
 
-  const handleBatchDelete = async () => {
-    if (selectedInvoices.size === 0) return;
+  const selectedIdsInList = (invoiceList: InvoiceWithDetails[]) =>
+    invoiceList.filter(inv => selectedInvoices.has(inv.id)).map(inv => inv.id);
+
+  const handleBatchDelete = (invoiceList: InvoiceWithDetails[]) => {
+    const scopeIds = selectedIdsInList(invoiceList);
+    if (scopeIds.length === 0) return;
+    setBulkDeleteIds(scopeIds);
     setShowDeleteConfirm('bulk');
   };
 
-  const handleBatchStatusChange = async (newStatus: string) => {
-    if (selectedInvoices.size === 0) return;
+  const handleBatchStatusChange = async (newStatus: string, invoiceList: InvoiceWithDetails[]) => {
+    const scopeIds = selectedIdsInList(invoiceList);
+    if (scopeIds.length === 0) return;
 
-    if (!(await askConfirm(`Weet je zeker dat je ${selectedInvoices.size} facturen wilt markeren als ${getStatusLabel(newStatus)}?`))) return;
+    if (!(await askConfirm(`Weet je zeker dat je ${scopeIds.length} facturen wilt markeren als ${getStatusLabel(newStatus)}?`))) return;
 
-    const idsToUpdate = Array.from(selectedInvoices);
-
-    for (const id of idsToUpdate) {
+    for (const id of scopeIds) {
       await supabase
         .from('invoices')
         .update({ status: newStatus })
@@ -2756,7 +2769,11 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
     }
 
     await loadData();
-    setSelectedInvoices(new Set());
+    setSelectedInvoices(prev => {
+      const next = new Set(prev);
+      for (const id of scopeIds) next.delete(id);
+      return next;
+    });
   };
 
   if (loading) {
@@ -3432,7 +3449,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                         </div>
                         {section.kind === 'draft' ? (
                           <button
-                            onClick={() => handleBatchStatusChange('sent')}
+                            onClick={() => handleBatchStatusChange('sent', section.list)}
                             className="flex items-center gap-2 bg-amber-600 text-white px-3 py-1.5 rounded-lg hover:bg-amber-700 transition-colors text-sm"
                           >
                             <Send size={16} />
@@ -3440,7 +3457,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                           </button>
                         ) : (
                           <button
-                            onClick={() => handleBatchStatusChange('paid')}
+                            onClick={() => handleBatchStatusChange('paid', section.list)}
                             className="flex items-center gap-2 bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 transition-colors text-sm"
                           >
                             <CheckCircle size={16} />
@@ -3449,7 +3466,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                         )}
                         {section.kind !== 'openOnly' && (
                           <button
-                            onClick={handleBatchDelete}
+                            onClick={() => handleBatchDelete(section.list)}
                             className="flex items-center gap-2 bg-red-600 text-white px-3 py-1.5 rounded-lg hover:bg-red-700 transition-colors text-sm"
                           >
                             <Trash2 size={16} />
@@ -4095,7 +4112,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             </h3>
             <p className="text-gray-300 mb-4">
               {showDeleteConfirm === 'bulk'
-                ? `Weet je zeker dat je ${selectedInvoices.size} facturen wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.`
+                ? `Weet je zeker dat je ${bulkDeleteIds.length || selectedInvoices.size} facturen wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.`
                 : 'Weet je zeker dat je deze factuur wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.'
               }
             </p>
@@ -4125,6 +4142,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                   setShowDeleteConfirm(null);
                   setDeletePassword('');
                   setDeleteError('');
+                  setBulkDeleteIds([]);
                 }}
                 className="flex-1 px-4 py-2.5 border border-dark-600 text-gray-200 rounded-lg hover:bg-dark-700 transition-colors font-medium"
               >
