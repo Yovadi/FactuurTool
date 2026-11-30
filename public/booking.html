@@ -3780,18 +3780,18 @@
             return `${String(hour).padStart(2, '0')}:${String(roundedMinute).padStart(2, '0')}`;
         }
 
-        // Same optimal-package logic as staff BookingCalendar / MeetingRoomBookings
+        // Optimal package: whole-day (≥8u) never bills as dagdeel; dagdeel only for 4–<8u
         function calculateOptimalRate(totalHours, hourlyRate, halfDayRate, fullDayRate) {
             const hourlyTotal = totalHours * hourlyRate;
 
-            if (totalHours >= 8 && fullDayRate && fullDayRate < hourlyTotal) {
-                return { rateType: 'full_day', appliedRate: fullDayRate, totalAmount: fullDayRate };
+            if (totalHours >= 8) {
+                if (fullDayRate && fullDayRate < hourlyTotal) {
+                    return { rateType: 'full_day', appliedRate: fullDayRate, totalAmount: fullDayRate };
+                }
+                return { rateType: 'hourly', appliedRate: hourlyRate, totalAmount: hourlyTotal };
             }
 
             if (totalHours >= 4 && halfDayRate && halfDayRate < hourlyTotal) {
-                if (fullDayRate && totalHours >= 8 && fullDayRate < halfDayRate) {
-                    return { rateType: 'full_day', appliedRate: fullDayRate, totalAmount: fullDayRate };
-                }
                 return { rateType: 'half_day', appliedRate: halfDayRate, totalAmount: halfDayRate };
             }
 
