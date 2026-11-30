@@ -85,41 +85,71 @@ async function claimScheduledJob(job: ScheduledJob): Promise<boolean> {
   return !!data;
 }
 
-async function recordJobFailure(job: ScheduledJob, message: string) {
-  await supabase
+function isMissingRunStatusColumnError(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  const message = (error.message || '').toLowerCase();
+  return (
+    error.code === 'PGRST204' ||
+    message.includes('last_run_status') ||
+    message.includes('last_error') ||
+    message.includes('schema cache')
+  );
+}
+
+/** Updates schedule/status; retries without status columns if the migration is not applied yet. */
+async function updateScheduledJobRow(
+  jobId: string,
+  fields: {
+    last_run_at: string;
+    next_run_at?: string;
+    last_run_status?: 'ok' | 'error' | null;
+    last_error?: string | null;
+  },
+): Promise<void> {
+  const { error } = await supabase.from('scheduled_jobs').update(fields).eq('id', jobId);
+  if (!error) return;
+
+  if (!isMissingRunStatusColumnError(error)) {
+    throw new Error(error.message || 'Kon de taakstatus niet bijwerken.');
+  }
+
+  const { last_run_status: _status, last_error: _err, ...withoutStatus } = fields;
+  const { error: fallbackError } = await supabase
     .from('scheduled_jobs')
-    .update({
-      last_run_at: new Date().toISOString(),
-      last_run_status: 'error',
-      last_error: message.slice(0, 500),
-    })
-    .eq('id', job.id);
+    .update(withoutStatus)
+    .eq('id', jobId);
+
+  if (fallbackError) {
+    throw new Error(fallbackError.message || 'Kon de taakplanning niet bijwerken.');
+  }
+}
+
+async function recordJobFailure(job: ScheduledJob, message: string) {
+  await updateScheduledJobRow(job.id, {
+    last_run_at: new Date().toISOString(),
+    last_run_status: 'error',
+    last_error: message.slice(0, 500),
+  });
 }
 
 async function advanceJobToNextMonth(job: ScheduledJob) {
-  await supabase
-    .from('scheduled_jobs')
-    .update({
-      last_run_at: new Date().toISOString(),
-      next_run_at: amsterdamNextMonthStart().toISOString(),
-      last_run_status: 'ok',
-      last_error: null,
-    })
-    .eq('id', job.id);
+  await updateScheduledJobRow(job.id, {
+    last_run_at: new Date().toISOString(),
+    next_run_at: amsterdamNextMonthStart().toISOString(),
+    last_run_status: 'ok',
+    last_error: null,
+  });
 }
 
 async function advanceJobNextRun(job: ScheduledJob, intervalHours: number) {
   const next = new Date();
   next.setHours(next.getHours() + intervalHours);
-  await supabase
-    .from('scheduled_jobs')
-    .update({
-      last_run_at: new Date().toISOString(),
-      next_run_at: next.toISOString(),
-      last_run_status: 'ok',
-      last_error: null,
-    })
-    .eq('id', job.id);
+  await updateScheduledJobRow(job.id, {
+    last_run_at: new Date().toISOString(),
+    next_run_at: next.toISOString(),
+    last_run_status: 'ok',
+    last_error: null,
+  });
 }
 
 // Groups bookings by customer, creates/updates one draft invoice per customer per month
@@ -327,15 +357,12 @@ const applyRentIndexation = async (job: ScheduledJob) => {
 
     const nextYear = amsterdamInstant(currentYear + 1, 1, 1, 0, 15);
 
-    await supabase
-      .from('scheduled_jobs')
-      .update({
-        last_run_at: new Date().toISOString(),
-        next_run_at: nextYear.toISOString(),
-        last_run_status: 'ok',
-        last_error: null,
-      })
-      .eq('id', job.id);
+    await updateScheduledJobRow(job.id, {
+      last_run_at: new Date().toISOString(),
+      next_run_at: nextYear.toISOString(),
+      last_run_status: 'ok',
+      last_error: null,
+    });
   } catch (error) {
     console.error('Error applying rent indexation:', error);
     throw error;

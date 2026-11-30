@@ -7,9 +7,10 @@ type OverzichtTabsProps = {
   onNavigateToDebtors?: (subTab: 'te-factureren' | 'outstanding') => void;
   onNavigateToInvoicing?: (month: string) => void;
   onNavigateToAutomations?: () => void;
+  isActive?: boolean;
 };
 
-export function OverzichtTabs({ onNavigateToDebtors, onNavigateToInvoicing, onNavigateToAutomations }: OverzichtTabsProps) {
+export function OverzichtTabs({ onNavigateToDebtors, onNavigateToInvoicing, onNavigateToAutomations, isActive = true }: OverzichtTabsProps) {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'analytics'>('dashboard');
 
   return (
@@ -49,6 +50,7 @@ export function OverzichtTabs({ onNavigateToDebtors, onNavigateToInvoicing, onNa
             onNavigateToDebtors={onNavigateToDebtors}
             onNavigateToInvoicing={onNavigateToInvoicing}
             onNavigateToAutomations={onNavigateToAutomations}
+            isActive={isActive}
           />
         )}
         {activeTab === 'analytics' && <Analytics />}

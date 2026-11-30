@@ -719,7 +719,7 @@ function App() {
           <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-dark-950 lg:mt-0 mt-0">
             <Suspense fallback={<LoadingFallback />}>
               <div className="h-full" style={tabStyle('dashboard')}>
-                {visitedTabs.has('dashboard') && <OverzichtTabs onNavigateToDebtors={(subTab) => {
+                {visitedTabs.has('dashboard') && <OverzichtTabs isActive={activeTab === 'dashboard'} onNavigateToDebtors={(subTab) => {
                   setDebiteurenInitialTab(subTab);
                   switchTab('financial-debtors');
                 }} onNavigateToInvoicing={(month) => {

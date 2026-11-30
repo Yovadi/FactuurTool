@@ -121,9 +121,10 @@ type DashboardProps = {
   onNavigateToDebtors?: (subTab: 'te-factureren' | 'outstanding') => void;
   onNavigateToInvoicing?: (month: string) => void;
   onNavigateToAutomations?: () => void;
+  isActive?: boolean;
 };
 
-export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNavigateToAutomations }: DashboardProps) {
+export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNavigateToAutomations, isActive = true }: DashboardProps) {
   const [stats, setStats] = useState<DashboardStats>({
     revenueThisMonth: 0,
     revenuePreviousMonth: 0,
@@ -458,7 +459,7 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNaviga
         </div>
       </section>
 
-      <NightJobStatusPanel onNavigateToAutomations={onNavigateToAutomations} />
+      <NightJobStatusPanel onNavigateToAutomations={onNavigateToAutomations} isActive={isActive} />
 
       <div className={`grid grid-cols-1 gap-6 mb-6 items-start ${pendingBookings.length > 0 ? 'lg:grid-cols-2' : ''}`}>
       {pendingBookings.length > 0 ? (

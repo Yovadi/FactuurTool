@@ -11,7 +11,11 @@ import {
 
 type NightJobStatusPanelProps = {
   onNavigateToAutomations?: () => void;
+  /** When false (hidden Overzicht tab), skip polling; reload when true again. */
+  isActive?: boolean;
 };
+
+const REFRESH_INTERVAL_MS = 60_000;
 
 const healthTone: Record<NightJobHealth, {
   border: string;
@@ -47,12 +51,14 @@ const statusLabel: Record<string, string> = {
   disabled: 'Uit',
 };
 
-export function NightJobStatusPanel({ onNavigateToAutomations }: NightJobStatusPanelProps) {
+export function NightJobStatusPanel({ onNavigateToAutomations, isActive = true }: NightJobStatusPanelProps) {
   const [summary, setSummary] = useState<NightJobSummary | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
+    if (!isActive) return;
+
     let cancelled = false;
 
     const applySummary = (rows: NightJobRow[]) => {
@@ -93,10 +99,28 @@ export function NightJobStatusPanel({ onNavigateToAutomations }: NightJobStatusP
     };
 
     load();
+
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible') {
+        load();
+      }
+    };
+
+    window.addEventListener('focus', refreshIfVisible);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        load();
+      }
+    }, REFRESH_INTERVAL_MS);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', refreshIfVisible);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+      window.clearInterval(intervalId);
     };
-  }, []);
+  }, [isActive]);
 
   if (loadError) {
     return (
