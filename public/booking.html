@@ -4156,6 +4156,74 @@
 
         // In-app confirm (same modal pattern as booking create — no browser confirm/alert)
         let confirmDialogResolve = null;
+        let confirmDialogPrevFocus = null;
+
+        function isConfirmModalOpen() {
+            return document.getElementById('confirmModal')?.classList.contains('show');
+        }
+
+        function getConfirmModalFocusables() {
+            const overlay = document.getElementById('confirmModal');
+            if (!overlay) return [];
+            return Array.from(overlay.querySelectorAll(
+                'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        }
+
+        function onConfirmModalKeydown(event) {
+            if (!isConfirmModalOpen()) return;
+
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                closeConfirmModal(false);
+                return;
+            }
+
+            // Keep Enter/Space on the focused modal control; block them from
+            // re-activating the booking submit (or other) control behind the overlay.
+            if (event.key === 'Enter' || event.key === ' ') {
+                const overlay = document.getElementById('confirmModal');
+                if (!overlay.contains(document.activeElement)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    document.getElementById('confirmModalConfirmBtn')?.focus();
+                    return;
+                }
+                // Enter on a button activates it; stop bubbling so parent forms stay idle.
+                if (event.key === 'Enter' && document.activeElement?.tagName === 'BUTTON') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    document.activeElement.click();
+                    return;
+                }
+            }
+
+            if (event.key !== 'Tab') return;
+
+            const focusables = getConfirmModalFocusables();
+            if (focusables.length === 0) {
+                event.preventDefault();
+                return;
+            }
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            const focusInside = overlayContainsFocus();
+            if (event.shiftKey) {
+                if (document.activeElement === first || !focusInside) {
+                    event.preventDefault();
+                    last.focus();
+                }
+            } else if (document.activeElement === last || !focusInside) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
+
+        function overlayContainsFocus() {
+            const overlay = document.getElementById('confirmModal');
+            return !!(overlay && overlay.contains(document.activeElement));
+        }
 
         function showConfirmDialog({
             title = 'Bevestigen',
@@ -4177,16 +4245,34 @@
                 confirmBtn.className = danger ? 'btn btn-danger' : 'btn btn-primary';
                 cancelBtn.textContent = cancelLabel;
                 confirmDialogResolve = resolve;
-                document.getElementById('confirmModal').classList.add('show');
+                confirmDialogPrevFocus = document.activeElement instanceof HTMLElement
+                    ? document.activeElement
+                    : null;
+                // Blur the control that opened the dialog so Enter cannot re-fire it.
+                if (confirmDialogPrevFocus && typeof confirmDialogPrevFocus.blur === 'function') {
+                    confirmDialogPrevFocus.blur();
+                }
+                const overlay = document.getElementById('confirmModal');
+                overlay.classList.add('show');
+                document.addEventListener('keydown', onConfirmModalKeydown, true);
+                // Focus confirm after paint so keyboard goes to the dialog, not the page behind.
+                requestAnimationFrame(() => {
+                    confirmBtn.focus();
+                });
             });
         }
 
         function closeConfirmModal(result) {
-            document.getElementById('confirmModal').classList.remove('show');
-            if (confirmDialogResolve) {
-                const resolve = confirmDialogResolve;
-                confirmDialogResolve = null;
-                resolve(!!result);
+            const overlay = document.getElementById('confirmModal');
+            overlay.classList.remove('show');
+            document.removeEventListener('keydown', onConfirmModalKeydown, true);
+            const resolve = confirmDialogResolve;
+            confirmDialogResolve = null;
+            const prev = confirmDialogPrevFocus;
+            confirmDialogPrevFocus = null;
+            if (resolve) resolve(!!result);
+            if (prev && typeof prev.focus === 'function' && document.contains(prev)) {
+                requestAnimationFrame(() => prev.focus());
             }
         }
 
