@@ -2720,7 +2720,7 @@
             setTimeout(() => toast.remove(), action ? 12000 : 5000);
         }
 
-        // ICS export (mirrors src/utils/icsExport.ts for the public booker page)
+        // ICS export (mirrors src/utils/icsExport.ts + amsterdamInstant for Europe/Amsterdam)
         function escapeIcs(value) {
             return String(value || '')
                 .replace(/\\/g, '\\\\')
@@ -2729,9 +2729,37 @@
                 .replace(/;/g, '\\;');
         }
 
+        /** UTC instant for a clock time in Europe/Amsterdam (same as src/utils/amsterdamCalendar.ts). */
+        function amsterdamInstant(year, month, day, hour, minute) {
+            const guess = new Date(Date.UTC(year, month - 1, day, hour, minute, 0));
+            const parts = new Intl.DateTimeFormat('en-US', {
+                timeZone: 'Europe/Amsterdam',
+                hour12: false,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+            }).formatToParts(guess);
+            const value = (type) => Number(parts.find((part) => part.type === type)?.value || '0');
+            const hourValue = value('hour') % 24;
+            const asUtc = Date.UTC(
+                value('year'),
+                value('month') - 1,
+                value('day'),
+                hourValue,
+                value('minute'),
+                value('second')
+            );
+            return new Date(guess.getTime() - (asUtc - guess.getTime()));
+        }
+
+        /** Wall-clock booking time in Europe/Amsterdam → UTC instant (matches Outlook sync). */
         function bookingDateTime(date, time) {
-            const t = String(time || '00:00').slice(0, 5);
-            return new Date(`${date}T${t}:00`);
+            const [year, month, day] = String(date).split('-').map(Number);
+            const [hour, minute] = String(time || '00:00').slice(0, 5).split(':').map(Number);
+            return amsterdamInstant(year, month, day, hour, minute);
         }
 
         function downloadIcs(filename, event) {

@@ -1,3 +1,5 @@
+import { amsterdamInstant } from './amsterdamCalendar';
+
 export function downloadIcs(filename: string, event: {
   title: string;
   description?: string;
@@ -41,6 +43,9 @@ function escapeIcs(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
 }
 
+/** Wall-clock booking time in Europe/Amsterdam → UTC instant (matches Outlook sync). */
 export function bookingDateTime(date: string, time: string): Date {
-  return new Date(`${date}T${time.slice(0, 5)}:00`);
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.slice(0, 5).split(':').map(Number);
+  return amsterdamInstant(year, month, day, hour, minute);
 }
