@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { askConfirm } from '../utils/notify';
+import { askConfirm, notify } from '../utils/notify';
 import { supabase } from '../lib/supabase';
 import { applyPendingIndexation, loadIndexationHistory, loadIndexationPreview } from '../utils/applyRentIndexation';
 import type { IndexationHistoryRow } from '../utils/applyRentIndexation';
 import type { IndexationPreview } from '../utils/rentIndexation';
+import { isNightJobEnabled, notifyScheduledJobsChanged } from '../utils/nightJobStatus';
 import {
   Loader2, RefreshCw, Clock, FileText,
   Calendar, ChevronDown, ChevronUp, Play, DoorOpen,
@@ -144,7 +145,8 @@ function JobCard({ job, onToggle, onRunNow, extraConfig, hideRunNow }: {
   if (!meta) return null;
 
   const colors = COLOR_CLASSES[meta.accentColor];
-  const status = getNextRunStatus(job.next_run_at, job.is_enabled);
+  const enabled = isNightJobEnabled(job.is_enabled);
+  const status = getNextRunStatus(job.next_run_at, enabled);
 
   const statusColors: Record<string, string> = {
     green: 'bg-green-500/10 text-green-400 border-green-500/20',
@@ -160,7 +162,7 @@ function JobCard({ job, onToggle, onRunNow, extraConfig, hideRunNow }: {
 
   const handleToggle = async () => {
     setToggling(true);
-    await onToggle(job.id, !job.is_enabled);
+    await onToggle(job.id, !enabled);
     setToggling(false);
   };
 
@@ -172,7 +174,7 @@ function JobCard({ job, onToggle, onRunNow, extraConfig, hideRunNow }: {
 
   return (
     <div className={`bg-dark-900 rounded-xl border transition-colors ${
-      job.is_enabled ? 'border-dark-700' : 'border-dark-800 opacity-70'
+      enabled ? 'border-dark-700' : 'border-dark-800 opacity-70'
     } overflow-hidden`}>
       <div className="px-5 py-4">
         <div className="flex items-start gap-4">
@@ -183,7 +185,7 @@ function JobCard({ job, onToggle, onRunNow, extraConfig, hideRunNow }: {
           <div className="flex-1 min-w-0">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className={`font-semibold text-sm ${job.is_enabled ? 'text-gray-100' : 'text-gray-400'}`}>
+                <p className={`font-semibold text-sm ${enabled ? 'text-gray-100' : 'text-gray-400'}`}>
                   {meta.label}
                 </p>
                 <div className="flex items-center gap-2 mt-1.5 flex-wrap">
@@ -205,12 +207,12 @@ function JobCard({ job, onToggle, onRunNow, extraConfig, hideRunNow }: {
                   <button
                     onClick={handleToggle}
                     className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${
-                      job.is_enabled ? colors.toggle : 'bg-dark-600'
+                      enabled ? colors.toggle : 'bg-dark-600'
                     }`}
-                    title={job.is_enabled ? 'Uitschakelen' : 'Inschakelen'}
+                    title={enabled ? 'Uitschakelen' : 'Inschakelen'}
                   >
                     <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                      job.is_enabled ? 'translate-x-6' : 'translate-x-1'
+                      enabled ? 'translate-x-6' : 'translate-x-1'
                     }`} />
                   </button>
                 )}
@@ -255,7 +257,7 @@ function JobCard({ job, onToggle, onRunNow, extraConfig, hideRunNow }: {
             </div>
           </div>
 
-          {job.is_enabled && !hideRunNow && (
+          {enabled && !hideRunNow && (
             <div className="flex items-center gap-3">
               <button
                 onClick={handleRunNow}
@@ -359,12 +361,22 @@ export function Automatiseringen() {
   };
 
   const handleToggle = async (id: string, enabled: boolean) => {
-    await supabase
+    // Require a returned row: Supabase RLS can "succeed" with 0 updated rows and no error.
+    const { data, error } = await supabase
       .from('scheduled_jobs')
       .update({ is_enabled: enabled })
-      .eq('id', id);
+      .eq('id', id)
+      .select('id, is_enabled')
+      .maybeSingle();
+
+    if (error || !data || data.is_enabled !== enabled) {
+      notify('Kon de automatisering niet wijzigen. Probeer het opnieuw.', 'error');
+      await loadJobs();
+      return;
+    }
 
     setJobs(prev => prev.map(j => j.id === id ? { ...j, is_enabled: enabled } : j));
+    notifyScheduledJobsChanged();
   };
 
   const handleRunNow = async (id: string, jobType: string) => {
@@ -381,6 +393,7 @@ export function Automatiseringen() {
     await checkAndRunScheduledJobs();
 
     await loadJobs();
+    notifyScheduledJobsChanged();
   };
 
   const handleSaveIndexationPercentage = async (value: number) => {
@@ -405,7 +418,7 @@ export function Automatiseringen() {
   const facturatieJobs = jobs.filter(j => JOB_META[j.job_type]?.category === 'facturatie');
   const beheerJobs = jobs.filter(j => JOB_META[j.job_type]?.category === 'beheer');
   const visibleJobs = [...facturatieJobs, ...beheerJobs];
-  const enabledCount = visibleJobs.filter(j => j.is_enabled).length;
+  const enabledCount = visibleJobs.filter(j => isNightJobEnabled(j.is_enabled)).length;
 
   const indexationConfig = (
     <div className="space-y-2">

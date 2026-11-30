@@ -62,10 +62,27 @@ function normalizeStatus(raw: string | null | undefined): 'ok' | 'error' | 'unkn
   return 'unknown';
 }
 
+/**
+ * Only an explicit boolean/number true counts as enabled.
+ * Truthy strings like "false" must not light up Overzicht as "Nachttaken OK"
+ * when Automatiseringen shows the toggle off.
+ */
+export function isNightJobEnabled(value: unknown): boolean {
+  return value === true || value === 1;
+}
+
+/** Browser event so Overzicht refreshes as soon as Automatiseringen toggles a job. */
+export const SCHEDULED_JOBS_CHANGED_EVENT = 'hal5-scheduled-jobs-changed';
+
+export function notifyScheduledJobsChanged() {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(SCHEDULED_JOBS_CHANGED_EVENT));
+}
+
 export function summarizeNightJobs(jobs: NightJobRow[], now: Date = new Date()): NightJobSummary {
   const known = jobs.filter((job) => JOB_LABELS[job.job_type]);
   const displays: NightJobDisplay[] = known.map((job) => {
-    if (!job.is_enabled) {
+    if (!isNightJobEnabled(job.is_enabled)) {
       return {
         job_type: job.job_type,
         label: nightJobLabel(job.job_type),
@@ -94,10 +111,13 @@ export function summarizeNightJobs(jobs: NightJobRow[], now: Date = new Date()):
     .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
 
   if (enabled.length === 0) {
+    const total = displays.length;
     return {
       health: 'idle',
-      headline: 'Geen actieve nachttaken',
-      detail: 'Schakel taken in bij Automatiseringen als je ze nodig hebt.',
+      headline: total > 0 ? 'Nachttaken uit' : 'Geen actieve nachttaken',
+      detail: total > 0
+        ? `${total} ${total === 1 ? 'taak staat' : 'taken staan'} uit bij Automatiseringen.`
+        : 'Schakel taken in bij Automatiseringen als je ze nodig hebt.',
       latestRunAt,
       jobs: displays,
     };
@@ -116,7 +136,7 @@ export function summarizeNightJobs(jobs: NightJobRow[], now: Date = new Date()):
   }
 
   const stale = known.filter((job) => {
-    if (!job.is_enabled || !job.next_run_at) return false;
+    if (!isNightJobEnabled(job.is_enabled) || !job.next_run_at) return false;
     return new Date(job.next_run_at).getTime() < now.getTime() - STALE_GRACE_MS;
   });
   if (stale.length > 0) {
@@ -134,8 +154,8 @@ export function summarizeNightJobs(jobs: NightJobRow[], now: Date = new Date()):
     health: 'ok',
     headline: 'Nachttaken OK',
     detail: latestRunAt
-      ? `Laatste run ${formatNightJobDateTime(latestRunAt)}`
-      : 'Nog geen run geregistreerd; geplande taken staan klaar.',
+      ? `Laatste run ${formatNightJobDateTime(latestRunAt)} · ${enabled.length} actief`
+      : `${enabled.length} ${enabled.length === 1 ? 'taak staat' : 'taken staan'} klaar; nog geen run geregistreerd.`,
     latestRunAt,
     jobs: displays,
   };
