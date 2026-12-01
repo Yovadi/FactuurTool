@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { amountWithEmbeddedVat } from '../utils/zeroVatPrice';
-import { Calendar, Clock, Plus, X, Check, AlertCircle, Trash2, CalendarDays, CheckCircle, XCircle, Info, RotateCcw, Filter, RefreshCw, Link2, Download, Pencil, Search } from 'lucide-react';
+import { Calendar, Clock, Plus, X, Check, AlertCircle, Trash2, CalendarDays, CheckCircle, XCircle, Info, RotateCcw, Filter, RefreshCw, Link2, Download, Pencil, Search, Sun } from 'lucide-react';
 import { BookingCalendar } from './BookingCalendar';
+import { BookingDayView } from './BookingDayView';
 import { InlineDatePicker } from './InlineDatePicker';
 import { SkeletonTable } from './SkeletonLoader';
 import { Pagination } from './Pagination';
@@ -14,6 +15,7 @@ import { downloadCsv } from '../utils/csvExport';
 import { logAudit } from '../utils/auditLog';
 import { getCurrentDateString } from '../utils/dateHelpers';
 import type { CompanySettings } from '../lib/supabase';
+import type { DayViewFilter } from '../utils/bookingDayView';
 
 type NotificationType = 'success' | 'error' | 'info';
 
@@ -90,8 +92,8 @@ export function MeetingRoomBookings({ loggedInTenantId = null }: MeetingRoomBook
   const [meetingRooms, setMeetingRooms] = useState<Space[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
-  const [selectedView, setSelectedView] = useState<'list' | 'calendar' | 'invoiced'>('list');
-  const [selectedFilter, setSelectedFilter] = useState<'upcoming' | 'internal' | 'external' | 'all' | 'cancelled'>('upcoming');
+  const [selectedView, setSelectedView] = useState<'day' | 'list' | 'calendar' | 'invoiced'>('day');
+  const [selectedFilter, setSelectedFilter] = useState<DayViewFilter>('upcoming');
   const [selectedTenantFilter, setSelectedTenantFilter] = useState<string>('all');
   const [selectedTab, setSelectedTab] = useState<'tenant' | 'external'>('tenant');
   const [bookingType, setBookingType] = useState<'tenant' | 'external'>('tenant');
@@ -627,8 +629,8 @@ export function MeetingRoomBookings({ loggedInTenantId = null }: MeetingRoomBook
   };
 
   const handleStatusChange = async (bookingId: string, newStatus: 'confirmed' | 'cancelled' | 'completed') => {
-    // Haal de boeking op voordat we de status wijzigen
-    const booking = bookings.find(b => b.id === bookingId);
+    // Prefer the unfiltered set so day/calendar actions still resolve after filters.
+    const booking = allBookings.find(b => b.id === bookingId) || bookings.find(b => b.id === bookingId);
 
     if (!booking) {
       showNotification('Boeking niet gevonden.', 'error');
@@ -1087,18 +1089,7 @@ export function MeetingRoomBookings({ loggedInTenantId = null }: MeetingRoomBook
           </button>
         </div>
         <div className="bg-dark-900 rounded-lg shadow-lg border border-dark-700 p-2">
-          <div className="flex gap-2">
-            <button
-              onClick={() => setSelectedView('list')}
-              className={`flex items-center gap-2 px-4 py-3 rounded-lg font-medium transition-colors ${
-                selectedView === 'list'
-                  ? 'bg-gold-500 text-white'
-                  : 'text-gray-300 hover:bg-dark-800'
-              }`}
-            >
-              <AlertCircle size={18} />
-              Lijst
-            </button>
+          <div className="flex gap-2 flex-wrap">
             <button
               onClick={() => setSelectedView('calendar')}
               className={`flex items-center gap-2 px-4 py-3 rounded-lg font-medium transition-colors ${
@@ -1109,6 +1100,28 @@ export function MeetingRoomBookings({ loggedInTenantId = null }: MeetingRoomBook
             >
               <CalendarDays size={18} />
               Kalender
+            </button>
+            <button
+              onClick={() => setSelectedView('day')}
+              className={`flex items-center gap-2 px-4 py-3 rounded-lg font-medium transition-colors ${
+                selectedView === 'day'
+                  ? 'bg-gold-500 text-white'
+                  : 'text-gray-300 hover:bg-dark-800'
+              }`}
+            >
+              <Sun size={18} />
+              Dag
+            </button>
+            <button
+              onClick={() => setSelectedView('list')}
+              className={`flex items-center gap-2 px-4 py-3 rounded-lg font-medium transition-colors ${
+                selectedView === 'list'
+                  ? 'bg-gold-500 text-white'
+                  : 'text-gray-300 hover:bg-dark-800'
+              }`}
+            >
+              <AlertCircle size={18} />
+              Lijst
             </button>
             <button
               onClick={() => setSelectedView('invoiced')}
@@ -1481,6 +1494,37 @@ export function MeetingRoomBookings({ loggedInTenantId = null }: MeetingRoomBook
           }
         }} />
         </div>
+      )}
+
+      {selectedView === 'day' && (
+        <BookingDayView
+          bookings={allBookings}
+          filter={selectedFilter}
+          onFilterChange={(next) => {
+            setSelectedFilter(next);
+            applyFilter(allBookings, next);
+          }}
+          onAccept={(bookingId) => handleStatusChange(bookingId, 'confirmed')}
+          onReject={(bookingId) => handleStatusChange(bookingId, 'cancelled')}
+          onEdit={(dayBooking) => {
+            const booking = allBookings.find((b) => b.id === dayBooking.id);
+            if (!booking) return;
+            setEditingBooking(booking);
+            setBookingType(booking.booking_type);
+            setFormData({
+              space_id: booking.space_id || '',
+              tenant_id: booking.tenant_id || '',
+              external_customer_id: booking.external_customer_id || '',
+              booking_date: booking.booking_date,
+              start_time: booking.start_time,
+              end_time: booking.end_time,
+              hourly_rate: booking.hourly_rate || meetingRoomRates.hourly_rate || 25,
+              notes: booking.notes || '',
+            });
+            setShowForm(true);
+          }}
+          loggedInTenantId={loggedInTenantId}
+        />
       )}
 
       {selectedView === 'list' && (
