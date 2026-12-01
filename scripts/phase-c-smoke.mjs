@@ -295,8 +295,22 @@ async function main() {
   await page.locator('text=Acme BV').first().click();
   await page.getByRole('button', { name: 'Accepteer', exact: true }).waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Weiger', exact: true }).waitFor({ timeout: 5000 });
-  const focusedHeight = await page.locator('[data-booking-tile="b-pending"]').evaluate((el) => el.getBoundingClientRect().height);
-  if (focusedHeight < 100) throw new Error(`Focused tile too short for actions: ${focusedHeight}`);
+  const focusedTile = page.locator('[data-booking-tile="b-pending"]');
+  const focusedHeight = await focusedTile.evaluate((el) => el.getBoundingClientRect().height);
+  const unfocusedSibling = page.locator('[data-booking-tile="b-confirmed-internal"]');
+  const siblingClickable = await unfocusedSibling.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const midX = rect.left + rect.width / 2;
+    const midY = rect.top + rect.height / 2;
+    const hit = document.elementFromPoint(midX, midY);
+    return Boolean(hit && (hit === el || el.contains(hit)));
+  });
+  if (!siblingClickable) throw new Error('Focused tile still covers a later booking');
+  const actionsVisible = await page.locator('[data-booking-actions="b-pending"]').evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    return rect.height > 0 && rect.width > 0 && getComputedStyle(el).visibility !== 'hidden';
+  });
+  if (!actionsVisible) throw new Error('Action popover not visible');
   await saveShot(page, '02-vergaderruimte-day-focused.png');
 
   await page.getByRole('button', { name: 'Intern', exact: true }).click();
@@ -344,6 +358,8 @@ async function main() {
     dayDefault: true,
     overlapLanes: { acmeLane, overlapLane, acmeLaneCount },
     focusedHeight,
+    siblingClickable,
+    actionsVisible,
     media: MEDIA,
     out: OUT,
   }, null, 2));

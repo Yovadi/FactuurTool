@@ -40,7 +40,8 @@ type BookingDayViewProps = {
 };
 
 const PIXELS_PER_HOUR = 72;
-const FOCUSED_ACTIONS_MIN_HEIGHT = 108;
+/** Visual height of the floating action popover (approx). */
+const ACTION_POPOVER_HEIGHT = 52;
 
 function customerLabel(booking: DayViewBookingItem): string {
   if (booking.booking_type === 'external') {
@@ -192,14 +193,15 @@ export function BookingDayView({
               const placement = overlapLanes.get(booking.id) || { lane: 0, laneCount: 1 };
               const focused = focusedId === booking.id;
               const showActions = !loggedInTenantId && showBookingPrimaryActions(booking.status, focused);
+              const showEdit = Boolean(onEdit && focused && (booking.status === 'pending' || booking.status === 'confirmed'));
               const isPending = booking.status === 'pending';
               const laneGap = 4;
               const laneWidth = `calc((100% - 1.5rem - ${(placement.laneCount - 1) * laneGap}px) / ${placement.laneCount})`;
               const left = `calc(0.75rem + (${placement.lane} * (${laneWidth} + ${laneGap}px)))`;
-              const baseHeight = Math.max(layout.heightPx - 8, 56);
-              const tileHeight = focused
-                ? Math.max(baseHeight, FOCUSED_ACTIONS_MIN_HEIGHT)
-                : baseHeight;
+              // Keep layout height at duration size so later same-lane tiles stay clickable.
+              const tileHeight = Math.max(layout.heightPx - 8, 56);
+              const tileTop = layout.topPx + 4;
+              const openActionsUp = tileTop + tileHeight + ACTION_POPOVER_HEIGHT > timelineHeight - 4;
 
               return (
                 <div
@@ -221,13 +223,13 @@ export function BookingDayView({
                   }}
                   className={`absolute rounded-lg px-3 py-2 transition-all duration-150 cursor-pointer ${
                     focused
-                      ? 'bg-dark-800 border-2 border-gold-500 shadow-lg z-30 overflow-visible'
+                      ? 'bg-dark-800 border-2 border-gold-500 shadow-lg z-20 overflow-visible'
                       : isPending
                         ? 'bg-dark-800/90 border border-amber-600/50 hover:border-gold-500/60 z-10 overflow-hidden'
                         : 'bg-dark-800/70 border border-dark-600 hover:border-gold-500/40 z-10 overflow-hidden'
                   }`}
                   style={{
-                    top: layout.topPx + 4,
+                    top: tileTop,
                     height: tileHeight,
                     left,
                     width: laneWidth,
@@ -253,9 +255,13 @@ export function BookingDayView({
                     </div>
                   </div>
 
-                  {focused && (
+                  {focused && (showActions || showEdit) && (
                     <div
-                      className="mt-2 flex flex-wrap items-center gap-2 opacity-100 transition-opacity duration-150"
+                      data-booking-actions={booking.id}
+                      data-actions-placement={openActionsUp ? 'above' : 'below'}
+                      className={`absolute left-0 right-0 z-40 flex flex-wrap items-center gap-2 rounded-lg border border-gold-500/60 bg-dark-800 px-2 py-1.5 shadow-xl ${
+                        openActionsUp ? 'bottom-full mb-1' : 'top-full mt-1'
+                      }`}
                       onClick={(e) => e.stopPropagation()}
                     >
                       {showActions && (
@@ -278,7 +284,7 @@ export function BookingDayView({
                           </button>
                         </>
                       )}
-                      {onEdit && (booking.status === 'pending' || booking.status === 'confirmed') && (
+                      {showEdit && onEdit && (
                         <button
                           type="button"
                           onClick={() => onEdit(booking)}
