@@ -1,10 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
-import { InvoiceManagement, InvoiceManagementRef } from './InvoiceManagement';
+import { useState, useEffect, useCallback } from 'react';
+import { InvoiceManagement } from './InvoiceManagement';
 import { InvoiceOverview } from './InvoiceOverview';
 import { DebtorsOverview } from './DebtorsOverview';
 import { DepositOverview } from './DepositOverview';
 import { AlertTriangle, ChevronDown, ChevronRight, FileCheck, ListChecks, Shield } from 'lucide-react';
-import { formatConceptStripLabel, type DraftStats } from '../utils/teFacturerenWorkspace';
+import { supabase } from '../lib/supabase';
+import { formatConceptStripLabel, summarizeDraftStats, type DraftStats } from '../utils/teFacturerenWorkspace';
 
 export type DebiteurenTab = 'te-factureren' | 'borg' | 'outstanding' | 'log';
 
@@ -28,8 +29,6 @@ export function DebiteurenTabs({
   const [activeTab, setActiveTab] = useState<DebiteurenTab>(initialTab || 'te-factureren');
   const [conceptsExpanded, setConceptsExpanded] = useState(false);
   const [draftStats, setDraftStats] = useState<DraftStats>({ count: 0, amount: 0 });
-  const invoiceManagementRef = useRef<InvoiceManagementRef>(null);
-  const conceptsPanelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (initialTab) {
@@ -38,12 +37,17 @@ export function DebiteurenTabs({
     }
   }, [initialTab]);
 
-  // Collapsed concepts stay mounted for draft stats, but must leave tab order / a11y tree.
+  /** Lightweight strip stats — keeps Concepten count warm without mounting InvoiceManagement. */
+  const refreshDraftStats = useCallback(async () => {
+    const { data, error } = await supabase.from('invoices').select('status, amount');
+    if (error || !data) return;
+    setDraftStats(summarizeDraftStats(data));
+  }, []);
+
   useEffect(() => {
-    const el = conceptsPanelRef.current;
-    if (!el) return;
-    el.inert = !conceptsExpanded;
-  }, [conceptsExpanded, activeTab]);
+    if (!(isActive && activeTab === 'te-factureren')) return;
+    void refreshDraftStats();
+  }, [isActive, activeTab, refreshDraftStats]);
 
   const tabs: { id: DebiteurenTab; label: string; icon: any }[] = [
     { id: 'te-factureren', label: 'Te factureren', icon: ListChecks },
@@ -86,8 +90,8 @@ export function DebiteurenTabs({
                 focusMonth={focusMonth}
                 onFocusMonthConsumed={onFocusMonthConsumed}
                 onInvoicesCreated={() => {
-                  invoiceManagementRef.current?.refreshInvoices();
                   setConceptsExpanded(true);
+                  void refreshDraftStats();
                 }}
               />
             </div>
@@ -115,26 +119,19 @@ export function DebiteurenTabs({
                 </span>
               </button>
 
-              {/* Stay mounted while collapsed for draft stats/refresh; inert removes tab order + a11y. */}
-              <div
-                ref={conceptsPanelRef}
-                className={
-                  conceptsExpanded
-                    ? 'flex-1 min-h-0 overflow-hidden mt-2'
-                    : 'h-0 overflow-hidden'
-                }
-                aria-hidden={!conceptsExpanded}
-              >
-                <InvoiceManagement
-                  ref={invoiceManagementRef}
-                  onCreateCreditNote={onCreateCreditNote}
-                  invoiceTypeFilter="all"
-                  hideOpenInvoices
-                  embeddedDrafts
-                  isActive={isActive && activeTab === 'te-factureren'}
-                  onDraftStatsChange={setDraftStats}
-                />
-              </div>
+              {/* Mount only when expanded: avoids fixed overlays + keyboard reach while collapsed. */}
+              {conceptsExpanded && (
+                <div className="flex-1 min-h-0 overflow-hidden mt-2">
+                  <InvoiceManagement
+                    onCreateCreditNote={onCreateCreditNote}
+                    invoiceTypeFilter="all"
+                    hideOpenInvoices
+                    embeddedDrafts
+                    isActive={isActive && activeTab === 'te-factureren'}
+                    onDraftStatsChange={setDraftStats}
+                  />
+                </div>
+              )}
             </div>
           </div>
         )}
