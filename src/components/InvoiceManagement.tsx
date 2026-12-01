@@ -22,6 +22,7 @@ import { getCurrentDateString } from '../utils/dateHelpers';
 import { amsterdamCalendar } from '../utils/amsterdamCalendar';
 import { openInvoiceAmount } from '../utils/invoiceBalance';
 import { invoiceSectionFrameClass } from '../utils/invoiceSectionFrame';
+import { shouldPublishDraftStats, summarizeDraftStats } from '../utils/teFacturerenWorkspace';
 import {
   LEASES_CHANGED_EVENT,
   TENANTS_CHANGED_EVENT,
@@ -140,9 +141,11 @@ type InvoiceManagementProps = {
   onlyOpenInvoices?: boolean;
   embeddedDrafts?: boolean;
   isActive?: boolean;
+  /** Report draft count/€ for parent concept strip (Te factureren workspace). */
+  onDraftStatsChange?: (stats: { count: number; amount: number }) => void;
 };
 
-export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCreateCreditNote, invoiceTypeFilter = 'all', hideOpenInvoices = false, onlyOpenInvoices = false, embeddedDrafts = false, isActive = true }, ref) => {
+export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCreateCreditNote, invoiceTypeFilter = 'all', hideOpenInvoices = false, onlyOpenInvoices = false, embeddedDrafts = false, isActive = true, onDraftStatsChange }, ref) => {
   const [invoices, setInvoices] = useState<InvoiceWithDetails[]>([]);
   const [leases, setLeases] = useState<LeaseWithDetails[]>([]);
   const [tenants, setTenants] = useState<Tenant[]>([]);
@@ -347,6 +350,12 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
       loadData();
     }
   }, [isActive]);
+
+  useEffect(() => {
+    if (!onDraftStatsChange) return;
+    if (!shouldPublishDraftStats(loading, invoices.length)) return;
+    onDraftStatsChange(summarizeDraftStats(invoices));
+  }, [invoices, onDraftStatsChange, loading]);
 
   useEffect(() => {
     const refresh = () => {
