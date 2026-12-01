@@ -3,7 +3,8 @@ import { InvoiceManagement, InvoiceManagementRef } from './InvoiceManagement';
 import { InvoiceOverview } from './InvoiceOverview';
 import { DebtorsOverview } from './DebtorsOverview';
 import { DepositOverview } from './DepositOverview';
-import { AlertTriangle, FileCheck, ListChecks, Shield } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, FileCheck, ListChecks, Shield } from 'lucide-react';
+import { formatConceptStripLabel, type DraftStats } from '../utils/teFacturerenWorkspace';
 
 export type DebiteurenTab = 'te-factureren' | 'borg' | 'outstanding' | 'log';
 
@@ -25,6 +26,8 @@ export function DebiteurenTabs({
   isActive = true,
 }: DebiteurenTabsProps) {
   const [activeTab, setActiveTab] = useState<DebiteurenTab>(initialTab || 'te-factureren');
+  const [conceptsExpanded, setConceptsExpanded] = useState(false);
+  const [draftStats, setDraftStats] = useState<DraftStats>({ count: 0, amount: 0 });
   const invoiceManagementRef = useRef<InvoiceManagementRef>(null);
 
   useEffect(() => {
@@ -68,24 +71,61 @@ export function DebiteurenTabs({
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {activeTab === 'te-factureren' && (
-          <div className="h-full flex flex-col overflow-hidden gap-4">
-            <div className="flex-shrink-0 max-h-[45%] overflow-y-auto">
+          <div className="h-full flex flex-col overflow-hidden gap-3">
+            <div className={`min-h-0 overflow-y-auto ${conceptsExpanded ? 'flex-shrink-0 max-h-[48%]' : 'flex-1'}`}>
               <InvoiceOverview
                 isActive={isActive && activeTab === 'te-factureren'}
                 focusMonth={focusMonth}
                 onFocusMonthConsumed={onFocusMonthConsumed}
-                onInvoicesCreated={() => invoiceManagementRef.current?.refreshInvoices()}
+                onInvoicesCreated={() => {
+                  invoiceManagementRef.current?.refreshInvoices();
+                  setConceptsExpanded(true);
+                }}
               />
             </div>
-            <div className="flex-1 min-h-0 overflow-hidden">
-              <InvoiceManagement
-                ref={invoiceManagementRef}
-                onCreateCreditNote={onCreateCreditNote}
-                invoiceTypeFilter="all"
-                hideOpenInvoices
-                embeddedDrafts
-                isActive={isActive && activeTab === 'te-factureren'}
-              />
+
+            <div className={`flex flex-col min-h-0 ${conceptsExpanded ? 'flex-1' : 'flex-shrink-0'}`}>
+              <button
+                type="button"
+                onClick={() => setConceptsExpanded((open) => !open)}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-lg border border-dark-700 bg-dark-900 hover:bg-dark-800/80 transition-colors text-left"
+                aria-expanded={conceptsExpanded}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {conceptsExpanded
+                    ? <ChevronDown size={16} className="text-gold-500 flex-shrink-0" />
+                    : <ChevronRight size={16} className="text-gold-500 flex-shrink-0" />}
+                  <span className="text-sm font-medium text-gray-100 truncate">
+                    {formatConceptStripLabel(draftStats)}
+                  </span>
+                  <span className="text-xs text-gray-500 hidden sm:inline truncate">
+                    · controleren en versturen
+                  </span>
+                </div>
+                <span className="text-xs font-medium text-gold-500 flex-shrink-0">
+                  {conceptsExpanded ? 'Inklappen' : 'Uitklappen'}
+                </span>
+              </button>
+
+              {/* Stay mounted while collapsed so draft stats + refresh keep working. */}
+              <div
+                className={
+                  conceptsExpanded
+                    ? 'flex-1 min-h-0 overflow-hidden mt-2'
+                    : 'h-0 overflow-hidden opacity-0 pointer-events-none'
+                }
+                aria-hidden={!conceptsExpanded}
+              >
+                <InvoiceManagement
+                  ref={invoiceManagementRef}
+                  onCreateCreditNote={onCreateCreditNote}
+                  invoiceTypeFilter="all"
+                  hideOpenInvoices
+                  embeddedDrafts
+                  isActive={isActive && activeTab === 'te-factureren'}
+                  onDraftStatsChange={setDraftStats}
+                />
+              </div>
             </div>
           </div>
         )}
