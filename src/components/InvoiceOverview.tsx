@@ -14,6 +14,7 @@ import {
   subscribeDataRefresh,
   subscribeTenantsLeasesRealtime,
 } from '../utils/dataRefresh';
+import { formatSelectionLabel, selectionSummary } from '../utils/teFacturerenWorkspace';
 
 type LeaseWithDetails = Lease & {
   tenant: Tenant;
@@ -571,76 +572,61 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
     }
   };
 
-  const getTypeLabel = (type: InvoiceItem['type']) => {
-    switch (type) {
-      case 'huur': return 'Huur';
-      case 'borg': return 'Borg';
-      case 'meeting_booking': return 'Vergaderruimte';
-    }
-  };
-
-  const getTypeBadgeColor = (type: InvoiceItem['type']) => {
-    switch (type) {
-      case 'huur': return 'bg-emerald-900/50 text-emerald-400 border-emerald-700/50';
-      case 'borg': return 'bg-amber-900/50 text-amber-300 border-amber-700/50';
-      case 'meeting_booking': return 'bg-blue-900/50 text-blue-400 border-blue-700/50';
-    }
-  };
-
   const huurItems = items.filter(i => i.type === 'huur');
   const bookingItems = items.filter(i => i.type === 'meeting_booking');
   const regularItems = [...huurItems, ...bookingItems];
 
-  const selectedHuur = huurItems.filter(i => selected.has(i.id));
-  const selectedBookings = bookingItems.filter(i => selected.has(i.id));
-  const selectedCount = selectedHuur.length + selectedBookings.length;
-  const sectionTotal = (list: InvoiceItem[]) => list.reduce((sum, item) => {
-    return sum + calculateVAT(item.amount, item.vatRate, item.vatInclusive).total;
-  }, 0);
+  const selectedCount = regularItems.filter((item) => selected.has(item.id)).length;
+  const huurSelection = selectionSummary(huurItems, selected);
+  const bookingSelection = selectionSummary(bookingItems, selected);
 
   const monthLabel = invoiceMonth
     ? new Date(invoiceMonth + '-01').toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' })
     : '';
 
-  const renderSection = (title: string, icon: React.ReactNode, sectionItems: InvoiceItem[], color: string, emptyMessage: string) => {
-    const sectionSelected = sectionItems.filter(i => selected.has(i.id)).length;
-    const allSelected = sectionItems.length > 0 && sectionSelected === sectionItems.length;
+  const toggleSection = (sectionItems: InvoiceItem[], allSelected: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      sectionItems.forEach((item) => {
+        if (allSelected) next.delete(item.id);
+        else next.add(item.id);
+      });
+      return next;
+    });
+  };
+
+  const renderWorkTile = (opts: {
+    title: string;
+    badge: string;
+    badgeClass: string;
+    icon: React.ReactNode;
+    sectionItems: InvoiceItem[];
+    emptyMessage: string;
+    scope: 'huur' | 'meeting_booking';
+    ctaNoun: string;
+    selection: { count: number; total: number };
+  }) => {
+    const { title, badge, badgeClass, icon, sectionItems, emptyMessage, scope, ctaNoun, selection } = opts;
+    const allSelected = sectionItems.length > 0 && sectionItems.every((item) => selected.has(item.id));
 
     return (
-      <div className="bg-dark-800 rounded-lg border border-dark-700 overflow-hidden h-full flex flex-col">
-        <div className="px-4 py-3 border-b border-dark-700 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            {sectionItems.length > 0 && (
-              <button
-                onClick={() => {
-                  if (allSelected) {
-                    setSelected(prev => {
-                      const next = new Set(prev);
-                      sectionItems.forEach(i => next.delete(i.id));
-                      return next;
-                    });
-                  } else {
-                    setSelected(prev => {
-                      const next = new Set(prev);
-                      sectionItems.forEach(i => next.add(i.id));
-                      return next;
-                    });
-                  }
-                }}
-                className="text-gray-400 hover:text-gray-200 transition-colors"
-              >
-                {allSelected ? <CheckSquare size={18} className={color} /> : <Square size={18} />}
-              </button>
-            )}
-            {icon}
-            <span className="font-medium text-gray-200">{title}</span>
-            <span className="text-sm text-gray-400">({sectionItems.length})</span>
-          </div>
-          {sectionItems.length > 0 && (
-            <div className="text-sm text-gray-400">
-              {sectionSelected} geselecteerd
+      <div className="bg-dark-800 rounded-lg border border-dark-700 overflow-hidden h-full flex flex-col transition-shadow hover:border-dark-600">
+        <div className="px-4 py-3 border-b border-dark-700 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              {icon}
+              <span className="font-medium text-gray-100">{title}</span>
+              <span className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded border ${badgeClass}`}>
+                {badge}
+              </span>
             </div>
-          )}
+            <div className="text-sm text-gray-400 mt-1">
+              {sectionItems.length === 0
+                ? 'Geen items'
+                : formatSelectionLabel(selection.count, selection.total)}
+            </div>
+          </div>
+          <span className="text-xs text-gray-500 flex-shrink-0">{sectionItems.length}</span>
         </div>
 
         {sectionItems.length === 0 ? (
@@ -648,11 +634,11 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
             <p className="text-gray-500 text-sm text-center">{emptyMessage}</p>
           </div>
         ) : (
-          <div className="divide-y divide-dark-700/50">
-            {sectionItems.map(item => (
+          <div className="flex-1 divide-y divide-dark-700/50 overflow-y-auto max-h-[28rem]">
+            {sectionItems.map((item) => (
               <div key={item.id} className="group">
                 <div className="flex items-center gap-3 px-4 py-3 hover:bg-dark-750 transition-colors">
-                  <button onClick={() => toggleItem(item.id)} className="flex-shrink-0">
+                  <button onClick={() => toggleItem(item.id)} className="flex-shrink-0" aria-label={`Selecteer ${item.customerName}`}>
                     {selected.has(item.id)
                       ? <CheckSquare size={18} className="text-gold-500" />
                       : <Square size={18} className="text-gray-500" />}
@@ -661,6 +647,7 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
                   <button
                     onClick={() => toggleExpand(item.id)}
                     className="flex-shrink-0 text-gray-500 hover:text-gray-300 transition-colors"
+                    aria-label="Details"
                   >
                     {expandedItems.has(item.id)
                       ? <ChevronDown size={16} />
@@ -674,19 +661,12 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
                         <span className="text-xs px-1.5 py-0.5 rounded bg-dark-700 text-gray-400 border border-dark-600">Extern</span>
                       )}
                     </div>
-                    <div className="text-sm text-gray-400 mt-0.5">{item.description}</div>
+                    <div className="text-sm text-gray-400 mt-0.5 truncate">{item.description}</div>
                   </div>
 
-                  <div className={`text-xs px-2 py-1 rounded border ${getTypeBadgeColor(item.type)}`}>
-                    {getTypeLabel(item.type)}
-                  </div>
-
-                  <div className="text-right flex-shrink-0 w-28">
+                  <div className="text-right flex-shrink-0 w-24">
                     <div className="font-semibold text-gray-100">
                       {'\u20AC'}{calculateVAT(item.amount, item.vatRate, item.vatInclusive).total.toFixed(2)}
-                    </div>
-                    <div className="text-xs text-gray-500">
-                      {Number(item.vatRate) === 0 ? '0% btw' : `excl. \u20AC${item.amount.toFixed(2)}`}
                     </div>
                   </div>
                 </div>
@@ -707,6 +687,28 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
             ))}
           </div>
         )}
+
+        {sectionItems.length > 0 && (
+          <div className="mt-auto px-4 py-3 border-t border-dark-700 flex items-center justify-between gap-3 bg-dark-900/40">
+            <button
+              type="button"
+              onClick={() => toggleSection(sectionItems, allSelected)}
+              className="text-sm text-gray-400 hover:text-gray-200 underline transition-colors"
+            >
+              {allSelected ? 'Deselecteer alles' : 'Selecteer alles'}
+            </button>
+            <button
+              onClick={() => generateSelectedInvoices(scope)}
+              disabled={generating || selection.count === 0}
+              className="px-4 py-2 bg-gold-500 text-dark-950 font-medium text-sm rounded-lg hover:bg-gold-400 disabled:opacity-50 transition-colors flex items-center gap-2 active:scale-[0.98]"
+            >
+              {generating && generatingScope === scope && <Loader2 size={16} className="animate-spin" />}
+              {generating && generatingScope === scope
+                ? 'Bezig...'
+                : `Maak ${selection.count} ${ctaNoun}${selection.count !== 1 ? 'en' : ''}`}
+            </button>
+          </div>
+        )}
       </div>
     );
   };
@@ -724,9 +726,8 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
 
           <div className="flex flex-1">
             {visibleMonths.map(month => {
-              const isActive = month === invoiceMonth;
+              const isSelectedMonth = month === invoiceMonth;
               const indicator = monthIndicators[month];
-              const hasItems = indicator && (indicator.hasLeases || indicator.hasBookings);
               const label = new Date(month + '-01').toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
 
               return (
@@ -734,20 +735,23 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
                   key={month}
                   onClick={() => selectMonth(month)}
                   className={`flex-1 relative px-4 py-3.5 text-sm font-medium capitalize transition-all ${
-                    isActive
+                    isSelectedMonth
                       ? 'text-gold-500 bg-dark-800'
                       : 'text-gray-400 hover:text-gray-200 hover:bg-dark-800/50'
                   }`}
                 >
-                  <span className="flex items-center justify-center gap-2">
-                    {label}
-                    {hasItems && (
-                      <span className={`inline-flex items-center justify-center w-2.5 h-2.5 rounded-full ${
-                        isActive ? 'bg-gold-500' : 'bg-emerald-500'
-                      }`} />
-                    )}
+                  <span className="flex flex-col items-center justify-center gap-1.5">
+                    <span>{label}</span>
+                    <span className="flex items-center gap-1 min-h-[6px]">
+                      {indicator?.hasLeases && (
+                        <span className="inline-flex w-1.5 h-1.5 rounded-full bg-emerald-500" title="Huur" />
+                      )}
+                      {indicator?.hasBookings && (
+                        <span className="inline-flex w-1.5 h-1.5 rounded-full bg-blue-500" title="Boekingen" />
+                      )}
+                    </span>
                   </span>
-                  {isActive && (
+                  {isSelectedMonth && (
                     <div className="absolute bottom-0 left-2 right-2 h-0.5 bg-gold-500 rounded-full" />
                   )}
                 </button>
@@ -778,27 +782,27 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
           <div className="flex items-center gap-3">
             <div>
               <span className="text-lg font-semibold text-gray-100 capitalize">{monthLabel}</span>
-              <p className="text-xs text-gray-500 mt-0.5">Kies de maand en maak de facturen. De concepten staan hieronder om te controleren en te versturen. Borg maak je op het tabblad Borg.</p>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Maand-werkruimte: selecteer in Huur of Boekingen en maak facturen. Concepten kun je onderaan uitklappen. Borg staat op het tabblad Borg.
+              </p>
             </div>
             {loading && <Loader2 size={16} className="text-gold-500 animate-spin" />}
           </div>
 
-          <div className="flex items-center gap-4">
-            {regularItems.length > 0 && (
-              <div className="flex items-center gap-3 text-sm">
-                <button
-                  onClick={toggleAll}
-                  className="text-gray-400 hover:text-gray-200 transition-colors underline"
-                >
-                  {regularItems.length > 0 && selectedCount === regularItems.length ? 'Deselecteer alles' : 'Selecteer alles'}
-                </button>
-                <span className="text-gray-500">|</span>
-                <span className="text-gray-300">
-                  <span className="font-semibold text-gold-500">{selectedCount}</span> van {regularItems.length} geselecteerd
-                </span>
-              </div>
-            )}
-          </div>
+          {regularItems.length > 0 && (
+            <div className="flex items-center gap-3 text-sm">
+              <button
+                onClick={toggleAll}
+                className="text-gray-400 hover:text-gray-200 transition-colors underline"
+              >
+                {selectedCount === regularItems.length ? 'Deselecteer alles' : 'Selecteer alles'}
+              </button>
+              <span className="text-gray-500">|</span>
+              <span className="text-gray-300">
+                <span className="font-semibold text-gold-500">{selectedCount}</span> van {regularItems.length}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -822,41 +826,29 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
               </div>
             </div>
           )}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="flex flex-col gap-3">
-              {renderSection('Huurcontracten', <Home size={18} className="text-emerald-400" />, huurItems, 'text-emerald-400', 'Geen huurcontracten te factureren voor deze maand.')}
-              {selectedHuur.length > 0 && (
-                <div className="flex justify-end">
-                  <button
-                    onClick={() => generateSelectedInvoices('huur')}
-                    disabled={generating}
-                    className="px-5 py-2.5 bg-emerald-600 text-white font-medium text-sm rounded-lg hover:bg-emerald-500 disabled:opacity-50 transition-colors flex items-center gap-2"
-                  >
-                    {generating && generatingScope === 'huur' && <Loader2 size={16} className="animate-spin" />}
-                    {generating && generatingScope === 'huur'
-                      ? 'Bezig...'
-                      : `Maak ${selectedHuur.length} huurfactuur${selectedHuur.length !== 1 ? 'en' : ''} (\u20AC${sectionTotal(selectedHuur).toFixed(2)} incl. btw)`}
-                  </button>
-                </div>
-              )}
-            </div>
-            <div className="flex flex-col gap-3">
-              {renderSection('Boekingen', <Calendar size={18} className="text-blue-400" />, bookingItems, 'text-blue-400', 'Geen boekingen te factureren voor deze maand.')}
-              {selectedBookings.length > 0 && (
-                <div className="flex justify-end">
-                  <button
-                    onClick={() => generateSelectedInvoices('meeting_booking')}
-                    disabled={generating}
-                    className="px-5 py-2.5 bg-blue-600 text-white font-medium text-sm rounded-lg hover:bg-blue-500 disabled:opacity-50 transition-colors flex items-center gap-2"
-                  >
-                    {generating && generatingScope === 'meeting_booking' && <Loader2 size={16} className="animate-spin" />}
-                    {generating && generatingScope === 'meeting_booking'
-                      ? 'Bezig...'
-                      : `Maak ${selectedBookings.length} boekingfactuur${selectedBookings.length !== 1 ? 'en' : ''} (\u20AC${sectionTotal(selectedBookings).toFixed(2)} incl. btw)`}
-                  </button>
-                </div>
-              )}
-            </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+            {renderWorkTile({
+              title: 'Huurcontracten',
+              badge: 'huur',
+              badgeClass: 'bg-emerald-900/50 text-emerald-400 border-emerald-700/50',
+              icon: <Home size={18} className="text-emerald-400" />,
+              sectionItems: huurItems,
+              emptyMessage: 'Geen huurcontracten te factureren voor deze maand.',
+              scope: 'huur',
+              ctaNoun: 'huurfactuur',
+              selection: huurSelection,
+            })}
+            {renderWorkTile({
+              title: 'Boekingen',
+              badge: 'boeking',
+              badgeClass: 'bg-blue-900/50 text-blue-400 border-blue-700/50',
+              icon: <Calendar size={18} className="text-blue-400" />,
+              sectionItems: bookingItems,
+              emptyMessage: 'Geen boekingen te factureren voor deze maand.',
+              scope: 'meeting_booking',
+              ctaNoun: 'boekingfactuur',
+              selection: bookingSelection,
+            })}
           </div>
           </div>
         )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { Loader2, RefreshCw, Shield } from 'lucide-react';
 import { Toast } from './Toast';
@@ -12,6 +12,13 @@ import {
 import { amsterdamCalendar } from '../utils/amsterdamCalendar';
 import { addBusinessDays } from '../utils/businessClock';
 import { getCurrentDateString } from '../utils/dateHelpers';
+import {
+  classifyDepositRow,
+  matchesDepositFilter,
+  showDepositCreateAction,
+  summarizeDepositBuckets,
+  type DepositFilter,
+} from '../utils/depositRowFilter';
 
 type BorgInvoice = {
   id: string;
@@ -100,6 +107,7 @@ export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOver
   const [creatingId, setCreatingId] = useState<string | null>(null);
   const [invoiceMonths, setInvoiceMonths] = useState<Record<string, string>>({});
   const [todayMonth, setTodayMonth] = useState(() => amsterdamCalendar().yearMonth);
+  const [activeFilter, setActiveFilter] = useState<DepositFilter>('open');
   const [toasts, setToasts] = useState<{ id: number; message: string; type: 'success' | 'error' | 'info' }[]>([]);
 
   const showToast = (message: string, type: 'success' | 'error' | 'info') => {
@@ -249,9 +257,49 @@ export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOver
     }
   };
 
+  const filterRows = useMemo(
+    () =>
+      rows.map((row) => ({
+        ...row,
+        invoiceStatus: row.invoice?.status ?? null,
+      })),
+    [rows],
+  );
+
+  const buckets = useMemo(() => summarizeDepositBuckets(filterRows), [filterRows]);
   const agreedTotal = rows.reduce((sum, row) => sum + row.agreed, 0);
-  const paidTotal = rows.reduce((sum, row) => sum + row.paid, 0);
-  const openTotal = rows.reduce((sum, row) => sum + row.open, 0);
+  const visibleRows = useMemo(
+    () => filterRows.filter((row) => matchesDepositFilter(row, activeFilter)),
+    [filterRows, activeFilter],
+  );
+  const allowCreate = showDepositCreateAction(activeFilter);
+
+  const filterMeta: Record<DepositFilter, { label: string; accent: string; activeBorder: string; activeBg: string }> = {
+    open: {
+      label: 'Nog te ontvangen',
+      accent: 'text-amber-300',
+      activeBorder: 'border-amber-500',
+      activeBg: 'bg-amber-900/20',
+    },
+    concept: {
+      label: 'Concept',
+      accent: 'text-amber-200',
+      activeBorder: 'border-amber-400',
+      activeBg: 'bg-amber-900/15',
+    },
+    paid: {
+      label: 'Betaald',
+      accent: 'text-emerald-300',
+      activeBorder: 'border-emerald-500',
+      activeBg: 'bg-emerald-900/20',
+    },
+  };
+
+  const emptyFilterMessage: Record<DepositFilter, string> = {
+    open: 'Geen openstaande borg meer — alles is concept of betaald.',
+    concept: 'Geen borg-concepten. Maak een factuur via “Nog te ontvangen”.',
+    paid: 'Nog geen volledig betaalde borg.',
+  };
 
   return (
     <div className="space-y-4 pb-4">
@@ -262,7 +310,7 @@ export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOver
             Borg per huurder
           </h2>
           <p className="text-sm text-gray-400 mt-1">
-            De waarborgsom is een eigen factuur, los van de maandhuur. Kies zelf de factuurmaand; die mag eerder zijn dan de eerste huur. Aan het einde van het contract wordt het bedrag teruggestort.
+            De waarborgsom is een eigen factuur, los van de maandhuur. Klik een tegel om de lijst te filteren. Afgesproken totaal: {euro(agreedTotal)}.
           </p>
         </div>
         <button
@@ -275,10 +323,35 @@ export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOver
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <SummaryCard label="Afgesproken" value={euro(agreedTotal)} />
-        <SummaryCard label="Betaald" value={euro(paidTotal)} accent="text-emerald-300" />
-        <SummaryCard label="Nog te ontvangen" value={euro(openTotal)} accent="text-amber-300" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3" role="tablist" aria-label="Borg filters">
+        {(Object.keys(filterMeta) as DepositFilter[]).map((filter) => {
+          const meta = filterMeta[filter];
+          const bucket = buckets[filter];
+          const selected = activeFilter === filter;
+          return (
+            <button
+              key={filter}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setActiveFilter(filter)}
+              className={`text-left rounded-lg border px-4 py-3 transition-all ${
+                selected
+                  ? `${meta.activeBorder} ${meta.activeBg} ring-1 ring-gold-500/40`
+                  : 'border-dark-700 bg-dark-900 hover:border-dark-500 hover:bg-dark-800/60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs uppercase tracking-wide text-gray-500">{meta.label}</div>
+                <span className="text-[11px] text-gray-500">{bucket.count}</span>
+              </div>
+              <div className={`text-xl font-semibold mt-1 ${meta.accent}`}>{euro(bucket.amount)}</div>
+              {selected && (
+                <div className="text-[11px] text-gold-500 mt-1.5">Filter actief</div>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       <div className="bg-dark-900 rounded-lg border border-dark-700 overflow-hidden">
@@ -289,6 +362,10 @@ export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOver
         ) : rows.length === 0 ? (
           <p className="text-gray-400 text-sm text-center py-16 px-6">
             Er is nog geen borg vastgelegd. Vul bij een contract het veld Borg (waarborgsom) in. Daarna kun je hier een aparte factuur maken.
+          </p>
+        ) : visibleRows.length === 0 ? (
+          <p className="text-gray-400 text-sm text-center py-16 px-6">
+            {emptyFilterMessage[activeFilter]}
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -304,8 +381,9 @@ export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOver
                 </tr>
               </thead>
               <tbody>
-                {rows.map(row => {
+                {visibleRows.map(row => {
                   const status = statusLabel(row.invoice, row.paid, row.agreed);
+                  const bucket = classifyDepositRow(row);
                   return (
                     <tr key={row.lease.id} className="border-b border-dark-700/70">
                       <td className="px-4 py-3">
@@ -327,7 +405,7 @@ export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOver
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {row.canCreate ? (
+                        {allowCreate && row.canCreate ? (
                           <div className="flex items-center justify-end gap-2">
                             <input
                               type="month"
@@ -344,7 +422,7 @@ export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOver
                               {creatingId === row.lease.id ? 'Bezig...' : 'Borgfactuur maken'}
                             </button>
                           </div>
-                        ) : row.invoice?.status === 'draft' ? (
+                        ) : bucket === 'concept' || row.invoice?.status === 'draft' ? (
                           onOpenConcepts ? (
                             <button
                               type="button"
@@ -357,7 +435,9 @@ export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOver
                             <span className="text-xs text-gray-500">Verstuur via Openstaand</span>
                           )
                         ) : (
-                          <span className="text-xs text-gray-500" />
+                          <span className="text-xs text-gray-500">
+                            {bucket === 'paid' ? 'Afgerond' : status.text}
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -372,15 +452,6 @@ export function DepositOverview({ isActive = true, onOpenConcepts }: DepositOver
       {toasts.map(toast => (
         <Toast key={toast.id} message={toast.message} type={toast.type} onClose={() => setToasts(prev => prev.filter(item => item.id !== toast.id))} />
       ))}
-    </div>
-  );
-}
-
-function SummaryCard({ label, value, accent = 'text-gray-100' }: { label: string; value: string; accent?: string }) {
-  return (
-    <div className="bg-dark-900 rounded-lg border border-dark-700 px-4 py-3">
-      <div className="text-xs uppercase tracking-wide text-gray-500">{label}</div>
-      <div className={`text-xl font-semibold mt-1 ${accent}`}>{value}</div>
     </div>
   );
 }
