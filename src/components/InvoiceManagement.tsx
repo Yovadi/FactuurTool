@@ -17,6 +17,14 @@ import { syncInvoicePDFs, buildInvoiceFolderPath } from '../utils/invoicePdfSync
 import { billableBeforeDiscount, billableUnitPrice, billedCatalogRent, billedLeaseMonthly, billedLeaseSpaceMonthly, monthlyLineFromTotal, summarizeMeetingInvoice } from '../utils/zeroVatPrice';
 import { isBorgfactuurNote, isLeaseEligibleForInvoiceMonth, resolveDepositInvoice, resolveLeaseInvoiceTarget, shiftYearMonth } from '../utils/leaseInvoiceEligibility';
 import { partitionInvoiceLists } from '../utils/invoiceListPartition';
+import {
+  OPENSTAAND_COLUMNS,
+  formatOpenstaandAgeLabel,
+  openstaandOpenAmount,
+  partitionOpenstaandBoard,
+  sumInvoiceAmounts,
+} from '../utils/openstaandStatusBoard';
+import { shouldIgnoreContainerActivation } from '../utils/bookingDayView';
 import { addBusinessDays } from '../utils/businessClock';
 import { getCurrentDateString } from '../utils/dateHelpers';
 import { amsterdamCalendar } from '../utils/amsterdamCalendar';
@@ -2766,8 +2774,12 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
     setShowDeleteConfirm('bulk');
   };
 
-  const handleBatchStatusChange = async (newStatus: string, invoiceList: InvoiceWithDetails[]) => {
-    const scopeIds = selectedIdsInList(invoiceList);
+  const handleBatchStatusChange = async (
+    newStatus: string,
+    invoiceList: InvoiceWithDetails[],
+    explicitIds?: string[],
+  ) => {
+    const scopeIds = explicitIds ?? selectedIdsInList(invoiceList);
     if (scopeIds.length === 0) return;
 
     if (!(await askConfirm(`Weet je zeker dat je ${scopeIds.length} facturen wilt markeren als ${getStatusLabel(newStatus)}?`))) return;
@@ -3686,60 +3698,240 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
 
               {onlyOpenInvoices && filterBar}
 
-              {onlyOpenInvoices && renderInvoiceSection({
-                title: 'Concept Facturen',
-                subtitle: 'Nog niet verstuurd, inclusief borgfacturen. Open een factuur om te controleren en te versturen.',
-                accentClass: 'border-emerald-500',
-                list: internalDraftInvoices,
-                page: draftPage,
-                pageSize: draftPageSize,
-                onPageChange: setDraftPage,
-                onPageSizeChange: (size) => { setDraftPageSize(size); setDraftPage(1); },
-                emptyText: 'Geen concept facturen',
-                kind: 'draft',
-                grow: true,
-              })}
+              {onlyOpenInvoices && (() => {
+                const todayIso = amsterdamCalendar().date;
+                const boardInvoices = [...allDraftInvoices, ...allOpenInvoices];
+                const board = partitionOpenstaandBoard(boardInvoices);
+                const columns = OPENSTAAND_COLUMNS.map((meta) => ({
+                  ...meta,
+                  list: board[meta.id],
+                }));
+                const selectedOnBoard = boardInvoices.filter((inv) => selectedInvoices.has(inv.id));
+                const selectedPayable = selectedOnBoard.filter(
+                  (inv) => inv.status === 'sent' || inv.status === 'overdue',
+                );
+                const selectedDrafts = selectedOnBoard.filter((inv) => inv.status === 'draft');
+                const selectedDeletable = selectedOnBoard.filter(
+                  (inv) => inv.status === 'draft' || inv.status === 'overdue',
+                );
+                const focusedSelected = selectedOnBoard[0] || boardInvoices.find((inv) => inv.id === expandedInvoiceId) || null;
 
-              {onlyOpenInvoices && renderInvoiceSection({
-                title: 'Externe concepten',
-                subtitle: 'Conceptfacturen voor externe huurders.',
-                accentClass: 'border-blue-500',
-                list: externalDraftInvoices,
-                page: externalDraftPage,
-                pageSize: externalDraftPageSize,
-                onPageChange: setExternalDraftPage,
-                onPageSizeChange: (size) => { setExternalDraftPageSize(size); setExternalDraftPage(1); },
-                emptyText: 'Geen externe concepten',
-                kind: 'draft',
-                grow: false,
-              })}
+                const renderBoardCard = (invoice: InvoiceWithDetails) => {
+                  const tenant = getInvoiceTenant(invoice);
+                  const displayName = tenant?.company_name || 'Onbekende huurder';
+                  const isSelected = selectedInvoices.has(invoice.id);
+                  const isExpanded = expandedInvoiceId === invoice.id;
+                  const showActions = isSelected || isExpanded;
+                  const ageLabel = formatOpenstaandAgeLabel(invoice, todayIso);
+                  const openAmount = openstaandOpenAmount(invoice);
 
-              {onlyOpenInvoices && renderInvoiceSection({
-                title: 'Openstaande Facturen',
-                accentClass: 'border-amber-500',
-                list: internalOpenInvoices,
-                page: openPage,
-                pageSize: openPageSize,
-                onPageChange: setOpenPage,
-                onPageSizeChange: (size) => { setOpenPageSize(size); setOpenPage(1); },
-                emptyText: 'Geen openstaande facturen',
-                kind: 'openOnly',
-                grow: true,
-              })}
+                  return (
+                    <div
+                      key={invoice.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        setExpandedInvoiceId((current) => (current === invoice.id ? null : invoice.id));
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter' && e.key !== ' ') return;
+                        if (shouldIgnoreContainerActivation(e.target, e.currentTarget)) return;
+                        e.preventDefault();
+                        setExpandedInvoiceId((current) => (current === invoice.id ? null : invoice.id));
+                      }}
+                      className={`rounded-lg border px-3 py-2.5 transition-all duration-150 cursor-pointer ${
+                        isExpanded || isSelected
+                          ? 'bg-dark-800 border-gold-500 shadow-md'
+                          : 'bg-dark-900/80 border-dark-600 hover:border-gold-500/50'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <button
+                          type="button"
+                          className="mt-0.5 text-gray-400 hover:text-gold-500 transition-colors"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectInvoice(invoice.id);
+                          }}
+                          aria-label={isSelected ? 'Deselecteer factuur' : 'Selecteer factuur'}
+                        >
+                          {isSelected ? <CheckSquare size={16} /> : <Square size={16} />}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold text-gray-100 truncate">{displayName}</div>
+                              <div className="text-xs text-gray-500 mt-0.5 truncate">
+                                {invoice.invoice_number}
+                                {ageLabel ? ` · ${ageLabel}` : ''}
+                              </div>
+                            </div>
+                            <div className="text-sm font-bold text-gray-100 whitespace-nowrap">
+                              {'\u20AC'}{openAmount.toLocaleString('nl-NL', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                            </div>
+                          </div>
 
-              {onlyOpenInvoices && renderInvoiceSection({
-                title: 'Externe facturen',
-                subtitle: 'Facturen voor externe huurders.',
-                accentClass: 'border-blue-500',
-                list: externalOpenInvoices,
-                page: externalOpenPage,
-                pageSize: externalOpenPageSize,
-                onPageChange: setExternalOpenPage,
-                onPageSizeChange: (size) => { setExternalOpenPageSize(size); setExternalOpenPage(1); },
-                emptyText: 'Geen externe facturen',
-                kind: 'openOnly',
-                grow: false,
-              })}
+                          {showActions && (
+                            <div
+                              className="mt-2 flex flex-wrap items-center gap-1.5 opacity-100 transition-opacity duration-150"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {(invoice.status === 'sent' || invoice.status === 'overdue') && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkAsPaid(invoice.id)}
+                                  disabled={markingPaidId === invoice.id}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-gold-500 text-white text-xs font-medium hover:bg-gold-400 disabled:opacity-50"
+                                >
+                                  {markingPaidId === invoice.id ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+                                  Markeer betaald
+                                </button>
+                              )}
+                              {invoice.status === 'draft' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleBatchStatusChange('sent', [invoice], [invoice.id])}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-600 text-white text-xs font-medium hover:bg-amber-500"
+                                >
+                                  <Send size={12} />
+                                  Markeer verstuurd
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => showInvoicePreview(invoice)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dark-700 border border-dark-500 text-gray-200 text-xs font-medium hover:bg-dark-600"
+                              >
+                                <Eye size={12} />
+                                Preview
+                              </button>
+                              {invoice.status === 'sent' && (
+                                <button
+                                  type="button"
+                                  onClick={() => revertToDraft(invoice.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dark-700 border border-dark-500 text-amber-300 text-xs font-medium hover:bg-dark-600"
+                                  title="Terug naar concept"
+                                >
+                                  <RotateCcw size={12} />
+                                  Concept
+                                </button>
+                              )}
+                              {(invoice.status === 'draft' || invoice.status === 'overdue') && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowDeleteConfirm(invoice.id);
+                                    setDeleteError('');
+                                    setDeletePassword('');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dark-700 border border-dark-500 text-red-300 text-xs font-medium hover:bg-dark-600"
+                                  title="Verwijderen"
+                                >
+                                  <Trash2 size={12} />
+                                  Verwijder
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                };
+
+                return (
+                  <div className="flex-1 min-h-0 flex flex-col gap-3">
+                    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 gap-3 overflow-hidden">
+                      {columns.map((column) => {
+                        const total = sumInvoiceAmounts(column.list);
+                        return (
+                          <div
+                            key={column.id}
+                            className="min-h-0 flex flex-col rounded-lg border border-dark-700 bg-dark-900 overflow-hidden"
+                          >
+                            <div className="flex-shrink-0 flex items-center justify-between gap-2 px-3 py-2.5 border-b border-dark-700 bg-dark-800">
+                              <h3 className={`text-sm font-bold ${column.titleClass}`}>{column.title}</h3>
+                              <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${column.badgeClass}`}>
+                                {column.list.length} · {'\u20AC'}{total.toLocaleString('nl-NL', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                              </span>
+                            </div>
+                            <div className="flex-1 min-h-0 overflow-auto p-2 space-y-2">
+                              {column.list.length === 0 ? (
+                                <div className="px-2 py-6 text-center text-xs text-gray-500">Geen facturen</div>
+                              ) : (
+                                column.list.map((invoice) => renderBoardCard(invoice))
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {selectedOnBoard.length > 0 && (
+                      <div className="flex-shrink-0 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dark-600 bg-dark-800 px-4 py-3">
+                        <div className="text-sm text-gray-200">
+                          {selectedOnBoard.length} geselecteerd
+                          {focusedSelected ? (
+                            <span className="text-gray-500">
+                              {' '}· {getInvoiceTenant(focusedSelected)?.company_name || 'Onbekend'}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {selectedPayable.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleBatchStatusChange('paid', selectedPayable)}
+                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gold-500 text-white text-sm font-medium hover:bg-gold-400"
+                            >
+                              <CheckCircle size={16} />
+                              Markeer betaald
+                            </button>
+                          )}
+                          {selectedDrafts.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleBatchStatusChange('sent', selectedDrafts)}
+                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-500"
+                            >
+                              <Send size={16} />
+                              Markeer verstuurd
+                            </button>
+                          )}
+                          {selectedDeletable.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleBatchDelete(selectedDeletable)}
+                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-red-700 text-white text-sm font-medium hover:bg-red-600"
+                            >
+                              <Trash2 size={16} />
+                              Verwijder
+                            </button>
+                          )}
+                          {selectedOnBoard.length === 1 && focusedSelected && (
+                            <button
+                              type="button"
+                              onClick={() => showInvoicePreview(focusedSelected)}
+                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-dark-700 border border-dark-500 text-gray-200 text-sm font-medium hover:bg-dark-600"
+                            >
+                              <Eye size={16} />
+                              Preview
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedInvoices(new Set())}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm text-gray-400 hover:text-gray-200"
+                          >
+                            <X size={14} />
+                            Wissen
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
             </div>
           );
