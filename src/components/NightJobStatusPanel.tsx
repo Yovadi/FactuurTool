@@ -1,22 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle, AlertTriangle, XCircle, Zap, Clock } from 'lucide-react';
-import { supabase } from '../lib/supabase';
 import {
   formatNightJobDateTime,
-  SCHEDULED_JOBS_CHANGED_EVENT,
-  summarizeNightJobs,
   type NightJobHealth,
-  type NightJobRow,
   type NightJobSummary,
 } from '../utils/nightJobStatus';
 
 type NightJobStatusPanelProps = {
   onNavigateToAutomations?: () => void;
-  /** When false (hidden Overzicht tab), skip polling; reload when true again. */
+  /** When false (hidden Overzicht tab), parent skips polling; used for auto-expand reset. */
   isActive?: boolean;
+  summary: NightJobSummary | null;
+  loadError?: boolean;
 };
-
-const REFRESH_INTERVAL_MS = 60_000;
 
 const healthTone: Record<NightJobHealth, {
   border: string;
@@ -52,91 +48,32 @@ const statusLabel: Record<string, string> = {
   disabled: 'Uit',
 };
 
-export function NightJobStatusPanel({ onNavigateToAutomations, isActive = true }: NightJobStatusPanelProps) {
-  const [summary, setSummary] = useState<NightJobSummary | null>(null);
+export function NightJobStatusPanel({
+  onNavigateToAutomations,
+  isActive = true,
+  summary,
+  loadError = false,
+}: NightJobStatusPanelProps) {
   const [expanded, setExpanded] = useState(false);
-  const [loadError, setLoadError] = useState(false);
   const userCollapsedRef = useRef(false);
+  const didAutoExpandRef = useRef(false);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const applySummary = (rows: NightJobRow[], autoExpand: boolean) => {
-      const next = summarizeNightJobs(rows);
-      setSummary(next);
-      if (autoExpand && !userCollapsedRef.current && (next.health === 'error' || next.health === 'stale')) {
-        setExpanded(true);
-      }
-    };
-
-    const load = async (autoExpand: boolean) => {
-      const { data, error } = await supabase
-        .from('scheduled_jobs')
-        .select('job_type, last_run_at, next_run_at, is_enabled, last_run_status, last_error')
-        .order('created_at', { ascending: true });
-
-      if (cancelled) return;
-
-      if (error) {
-        // Pre-migration DB: columns may be missing — fall back without status fields.
-        const fallback = await supabase
-          .from('scheduled_jobs')
-          .select('job_type, last_run_at, next_run_at, is_enabled')
-          .order('created_at', { ascending: true });
-        if (cancelled) return;
-        if (fallback.error || !fallback.data) {
-          setLoadError(true);
-          setSummary(null);
-          return;
-        }
-        setLoadError(false);
-        applySummary(fallback.data as NightJobRow[], autoExpand);
-        return;
-      }
-
-      setLoadError(false);
-      applySummary((data || []) as NightJobRow[], autoExpand);
-    };
-
-    // Always listen: Overzicht stays mounted (display:none), so toggles in
-    // Automatiseringen must refresh this panel even while inactive.
-    const onJobsChanged = () => {
-      load(false);
-    };
-    window.addEventListener(SCHEDULED_JOBS_CHANGED_EVENT, onJobsChanged);
-
     if (!isActive) {
-      return () => {
-        cancelled = true;
-        window.removeEventListener(SCHEDULED_JOBS_CHANGED_EVENT, onJobsChanged);
-      };
+      didAutoExpandRef.current = false;
+      return;
     }
-
     userCollapsedRef.current = false;
-    load(true);
-
-    const refreshIfVisible = () => {
-      if (document.visibilityState === 'visible') {
-        load(false);
-      }
-    };
-
-    window.addEventListener('focus', refreshIfVisible);
-    document.addEventListener('visibilitychange', refreshIfVisible);
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        load(false);
-      }
-    }, REFRESH_INTERVAL_MS);
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener(SCHEDULED_JOBS_CHANGED_EVENT, onJobsChanged);
-      window.removeEventListener('focus', refreshIfVisible);
-      document.removeEventListener('visibilitychange', refreshIfVisible);
-      window.clearInterval(intervalId);
-    };
+    didAutoExpandRef.current = false;
   }, [isActive]);
+
+  useEffect(() => {
+    if (!isActive || !summary || didAutoExpandRef.current || userCollapsedRef.current) return;
+    didAutoExpandRef.current = true;
+    if (summary.health === 'error' || summary.health === 'stale') {
+      setExpanded(true);
+    }
+  }, [isActive, summary]);
 
   if (loadError) {
     return (

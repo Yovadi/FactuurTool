@@ -48,16 +48,31 @@ export function SkeletonTable() {
 export function SkeletonDashboard() {
   return (
     <div className="h-full bg-dark-950 overflow-y-auto p-6">
-      <div className="mb-8 animate-pulse">
-        <div className="h-8 bg-dark-800 rounded w-48 mb-2" />
-        <div className="h-4 bg-dark-800 rounded w-64" />
+      <div className="mb-3 animate-pulse">
+        <div className="h-3 bg-dark-800 rounded w-40 mb-3" />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
         <SkeletonCard />
         <SkeletonCard />
         <SkeletonCard />
         <SkeletonCard />
+      </div>
+
+      <div className="bg-dark-900 rounded-xl border border-dark-700 mb-6 p-6 animate-pulse">
+        <div className="h-3 bg-dark-700 rounded w-24 mb-4" />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="space-y-3">
+            <div className="h-4 bg-dark-700 rounded w-40" />
+            <div className="h-8 bg-dark-700 rounded w-28" />
+            <div className="h-3 bg-dark-700 rounded w-48" />
+          </div>
+          <div className="space-y-3">
+            <div className="h-4 bg-dark-700 rounded w-32" />
+            <div className="h-8 bg-dark-700 rounded w-28" />
+            <div className="h-3 bg-dark-700 rounded w-40" />
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
