@@ -29,6 +29,8 @@ export function DebiteurenTabs({
   const [activeTab, setActiveTab] = useState<DebiteurenTab>(initialTab || 'te-factureren');
   const [conceptsExpanded, setConceptsExpanded] = useState(false);
   const [draftStats, setDraftStats] = useState<DraftStats>({ count: 0, amount: 0 });
+  /** Remount expanded drafts list after invoice create so new rows appear immediately. */
+  const [conceptsListKey, setConceptsListKey] = useState(0);
 
   useEffect(() => {
     if (initialTab) {
@@ -91,6 +93,7 @@ export function DebiteurenTabs({
                 onFocusMonthConsumed={onFocusMonthConsumed}
                 onInvoicesCreated={() => {
                   setConceptsExpanded(true);
+                  setConceptsListKey((key) => key + 1);
                   void refreshDraftStats();
                 }}
               />
@@ -123,6 +126,7 @@ export function DebiteurenTabs({
               {conceptsExpanded && (
                 <div className="flex-1 min-h-0 overflow-hidden mt-2">
                   <InvoiceManagement
+                    key={conceptsListKey}
                     onCreateCreditNote={onCreateCreditNote}
                     invoiceTypeFilter="all"
                     hideOpenInvoices
