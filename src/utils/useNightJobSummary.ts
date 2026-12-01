@@ -16,15 +16,24 @@ const REFRESH_INTERVAL_MS = 60_000;
 export function useNightJobSummary(isActive = true): {
   summary: NightJobSummary | null;
   loadError: boolean;
+  /** Increments after each load attempt while active (success or failure). */
+  fetchGeneration: number;
 } {
   const [summary, setSummary] = useState<NightJobSummary | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [fetchGeneration, setFetchGeneration] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
 
+    const finishLoad = (next: { summary: NightJobSummary | null; loadError: boolean }) => {
+      setSummary(next.summary);
+      setLoadError(next.loadError);
+      setFetchGeneration((generation) => generation + 1);
+    };
+
     const applySummary = (rows: NightJobRow[]) => {
-      setSummary(summarizeNightJobs(rows));
+      finishLoad({ summary: summarizeNightJobs(rows), loadError: false });
     };
 
     const load = async () => {
@@ -42,16 +51,13 @@ export function useNightJobSummary(isActive = true): {
           .order('created_at', { ascending: true });
         if (cancelled) return;
         if (fallback.error || !fallback.data) {
-          setLoadError(true);
-          setSummary(null);
+          finishLoad({ summary: null, loadError: true });
           return;
         }
-        setLoadError(false);
         applySummary(fallback.data as NightJobRow[]);
         return;
       }
 
-      setLoadError(false);
       applySummary((data || []) as NightJobRow[]);
     };
 
@@ -92,5 +98,5 @@ export function useNightJobSummary(isActive = true): {
     };
   }, [isActive]);
 
-  return { summary, loadError };
+  return { summary, loadError, fetchGeneration };
 }

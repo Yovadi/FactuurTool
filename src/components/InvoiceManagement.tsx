@@ -3375,7 +3375,10 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                     {getStatusLabel(invoice.status)}
                   </span>
                 </td>
-                <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                <td
+                  className="px-4 py-3"
+                  onClick={showRowActions ? (e) => e.stopPropagation() : undefined}
+                >
                   {showRowActions ? (
                     <div className="flex gap-1 justify-end items-center opacity-100 transition-opacity duration-150">
                       <button
@@ -3425,9 +3428,18 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                       )}
                     </div>
                   ) : (
-                    <div className="flex justify-end items-center h-[30px]" title="Klik de rij voor acties">
-                      <span className="text-gray-600 text-sm tracking-widest select-none" aria-hidden="true">···</span>
-                    </div>
+                    <button
+                      type="button"
+                      className="flex justify-end items-center h-[30px] w-full text-gray-600 text-sm tracking-widest hover:text-gray-400 transition-colors"
+                      title="Toon acties"
+                      aria-label="Toon acties"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpandedInvoiceId((current) => (current === invoice.id ? null : invoice.id));
+                      }}
+                    >
+                      <span aria-hidden="true">···</span>
+                    </button>
                   )}
                 </td>
               </tr>

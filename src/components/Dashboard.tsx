@@ -165,7 +165,11 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNaviga
   const [draftAmount, setDraftAmount] = useState(0);
   const [outstandingAmount, setOutstandingAmount] = useState(0);
   const { totalItems: unbilledCount, totalAmount: unbilledAmount, groups: unbilledGroups } = useUnbilledItems();
-  const { summary: nightJobSummary, loadError: nightJobLoadError } = useNightJobSummary(isActive);
+  const {
+    summary: nightJobSummary,
+    loadError: nightJobLoadError,
+    fetchGeneration: nightJobFetchGeneration,
+  } = useNightJobSummary(isActive);
   const pendingSectionRef = useRef<HTMLDivElement | null>(null);
   const [unbilledExpanded, setUnbilledExpanded] = useState(false);
   const [overdueExpanded, setOverdueExpanded] = useState(false);
@@ -552,6 +556,7 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNaviga
         isActive={isActive}
         summary={nightJobSummary}
         loadError={nightJobLoadError}
+        fetchGeneration={nightJobFetchGeneration}
       />
 
       <div ref={pendingSectionRef} className={`grid grid-cols-1 gap-6 mb-6 items-start ${pendingBookings.length > 0 ? 'lg:grid-cols-2' : ''}`}>

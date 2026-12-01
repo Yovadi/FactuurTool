@@ -5,6 +5,7 @@ import {
   type NightJobHealth,
   type NightJobSummary,
 } from '../utils/nightJobStatus';
+import { shouldAutoExpandNightJobs } from '../utils/nightJobAutoExpand';
 
 type NightJobStatusPanelProps = {
   onNavigateToAutomations?: () => void;
@@ -12,6 +13,8 @@ type NightJobStatusPanelProps = {
   isActive?: boolean;
   summary: NightJobSummary | null;
   loadError?: boolean;
+  /** Bumps after each active fetch from useNightJobSummary. */
+  fetchGeneration?: number;
 };
 
 const healthTone: Record<NightJobHealth, {
@@ -53,27 +56,45 @@ export function NightJobStatusPanel({
   isActive = true,
   summary,
   loadError = false,
+  fetchGeneration = 0,
 }: NightJobStatusPanelProps) {
   const [expanded, setExpanded] = useState(false);
   const userCollapsedRef = useRef(false);
-  const didAutoExpandRef = useRef(false);
+  const pendingFreshExpandRef = useRef(false);
+  const baselineGenerationRef = useRef(0);
+  const fetchGenerationRef = useRef(fetchGeneration);
+  fetchGenerationRef.current = fetchGeneration;
 
   useEffect(() => {
     if (!isActive) {
-      didAutoExpandRef.current = false;
+      pendingFreshExpandRef.current = false;
       return;
     }
     userCollapsedRef.current = false;
-    didAutoExpandRef.current = false;
+    pendingFreshExpandRef.current = true;
+    // Snapshot current generation; wait for a newer fetch after this activation.
+    baselineGenerationRef.current = fetchGenerationRef.current;
   }, [isActive]);
 
   useEffect(() => {
-    if (!isActive || !summary || didAutoExpandRef.current || userCollapsedRef.current) return;
-    didAutoExpandRef.current = true;
-    if (summary.health === 'error' || summary.health === 'stale') {
+    if (!isActive || !pendingFreshExpandRef.current) return;
+    if (fetchGeneration <= baselineGenerationRef.current) return;
+
+    const shouldExpand = shouldAutoExpandNightJobs({
+      isActive,
+      pendingFreshExpand: pendingFreshExpandRef.current,
+      fetchGeneration,
+      baselineGeneration: baselineGenerationRef.current,
+      userCollapsed: userCollapsedRef.current,
+      health: summary?.health,
+    });
+
+    // Consume the pending fresh-expand slot once a newer fetch arrives (match old load(true)).
+    pendingFreshExpandRef.current = false;
+    if (shouldExpand) {
       setExpanded(true);
     }
-  }, [isActive, summary]);
+  }, [isActive, summary, fetchGeneration]);
 
   if (loadError) {
     return (
