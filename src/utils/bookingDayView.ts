@@ -106,3 +106,74 @@ export function showBookingPrimaryActions(
 ): boolean {
   return focused && status === 'pending';
 }
+
+export type OverlapLanePlacement = {
+  id: string;
+  lane: number;
+  laneCount: number;
+};
+
+/**
+ * Assign horizontal lanes so overlapping bookings (same day, overlapping times)
+ * sit side-by-side instead of stacking on top of each other.
+ */
+export function assignOverlapLanes<T extends DayViewBooking>(bookings: T[]): Map<string, OverlapLanePlacement> {
+  const sorted = [...bookings].sort((a, b) => {
+    const startDiff = parseTimeToMinutes(a.start_time) - parseTimeToMinutes(b.start_time);
+    if (startDiff !== 0) return startDiff;
+    return parseTimeToMinutes(a.end_time) - parseTimeToMinutes(b.end_time);
+  });
+
+  type Active = { id: string; end: number; lane: number };
+  const active: Active[] = [];
+  const provisional = new Map<string, { lane: number; clusterId: number }>();
+  const clusterMaxLane = new Map<number, number>();
+  let nextClusterId = 0;
+  let currentClusterId: number | null = null;
+
+  for (const booking of sorted) {
+    const start = parseTimeToMinutes(booking.start_time);
+    const end = Math.max(start + 30, parseTimeToMinutes(booking.end_time));
+
+    for (let i = active.length - 1; i >= 0; i -= 1) {
+      if (active[i].end <= start) active.splice(i, 1);
+    }
+
+    if (active.length === 0) {
+      currentClusterId = nextClusterId;
+      nextClusterId += 1;
+      clusterMaxLane.set(currentClusterId, 0);
+    }
+
+    const usedLanes = new Set(active.map((item) => item.lane));
+    let lane = 0;
+    while (usedLanes.has(lane)) lane += 1;
+
+    const clusterId = currentClusterId ?? 0;
+    active.push({ id: booking.id, end, lane });
+    provisional.set(booking.id, { lane, clusterId });
+    clusterMaxLane.set(clusterId, Math.max(clusterMaxLane.get(clusterId) || 0, lane));
+  }
+
+  const result = new Map<string, OverlapLanePlacement>();
+  for (const booking of bookings) {
+    const info = provisional.get(booking.id) || { lane: 0, clusterId: 0 };
+    result.set(booking.id, {
+      id: booking.id,
+      lane: info.lane,
+      laneCount: (clusterMaxLane.get(info.clusterId) || 0) + 1,
+    });
+  }
+  return result;
+}
+
+/**
+ * True when Enter/Space bubbled from a nested control and should not toggle
+ * the container's focus/expand handler.
+ */
+export function shouldIgnoreContainerActivation(
+  target: EventTarget | null,
+  currentTarget: EventTarget | null,
+): boolean {
+  return target !== currentTarget;
+}

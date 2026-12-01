@@ -20,9 +20,11 @@ import { partitionInvoiceLists } from '../utils/invoiceListPartition';
 import {
   OPENSTAAND_COLUMNS,
   formatOpenstaandAgeLabel,
+  openstaandOpenAmount,
   partitionOpenstaandBoard,
   sumInvoiceAmounts,
 } from '../utils/openstaandStatusBoard';
+import { shouldIgnoreContainerActivation } from '../utils/bookingDayView';
 import { addBusinessDays } from '../utils/businessClock';
 import { getCurrentDateString } from '../utils/dateHelpers';
 import { amsterdamCalendar } from '../utils/amsterdamCalendar';
@@ -3699,6 +3701,10 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                 const selectedPayable = selectedOnBoard.filter(
                   (inv) => inv.status === 'sent' || inv.status === 'overdue',
                 );
+                const selectedDrafts = selectedOnBoard.filter((inv) => inv.status === 'draft');
+                const selectedDeletable = selectedOnBoard.filter(
+                  (inv) => inv.status === 'draft' || inv.status === 'overdue',
+                );
                 const focusedSelected = selectedOnBoard[0] || boardInvoices.find((inv) => inv.id === expandedInvoiceId) || null;
 
                 const renderBoardCard = (invoice: InvoiceWithDetails) => {
@@ -3708,6 +3714,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                   const isExpanded = expandedInvoiceId === invoice.id;
                   const showActions = isSelected || isExpanded;
                   const ageLabel = formatOpenstaandAgeLabel(invoice, todayIso);
+                  const openAmount = openstaandOpenAmount(invoice);
 
                   return (
                     <div
@@ -3718,10 +3725,10 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                         setExpandedInvoiceId((current) => (current === invoice.id ? null : invoice.id));
                       }}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setExpandedInvoiceId((current) => (current === invoice.id ? null : invoice.id));
-                        }
+                        if (e.key !== 'Enter' && e.key !== ' ') return;
+                        if (shouldIgnoreContainerActivation(e.target, e.currentTarget)) return;
+                        e.preventDefault();
+                        setExpandedInvoiceId((current) => (current === invoice.id ? null : invoice.id));
                       }}
                       className={`rounded-lg border px-3 py-2.5 transition-all duration-150 cursor-pointer ${
                         isExpanded || isSelected
@@ -3751,7 +3758,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                               </div>
                             </div>
                             <div className="text-sm font-bold text-gray-100 whitespace-nowrap">
-                              {'\u20AC'}{Number(invoice.amount).toLocaleString('nl-NL', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                              {'\u20AC'}{openAmount.toLocaleString('nl-NL', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                             </div>
                           </div>
 
@@ -3789,17 +3796,32 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                                 <Eye size={12} />
                                 Preview
                               </button>
-                              <button
-                                type="button"
-                                className="inline-flex items-center justify-center p-1 rounded-md text-gray-500 hover:text-gray-300 hover:bg-dark-700"
-                                title="Meer acties"
-                                aria-label="Meer acties"
-                                onClick={() => {
-                                  setExpandedInvoiceId(invoice.id);
-                                }}
-                              >
-                                <span aria-hidden="true">···</span>
-                              </button>
+                              {invoice.status === 'sent' && (
+                                <button
+                                  type="button"
+                                  onClick={() => revertToDraft(invoice.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dark-700 border border-dark-500 text-amber-300 text-xs font-medium hover:bg-dark-600"
+                                  title="Terug naar concept"
+                                >
+                                  <RotateCcw size={12} />
+                                  Concept
+                                </button>
+                              )}
+                              {(invoice.status === 'draft' || invoice.status === 'overdue') && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowDeleteConfirm(invoice.id);
+                                    setDeleteError('');
+                                    setDeletePassword('');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-dark-700 border border-dark-500 text-red-300 text-xs font-medium hover:bg-dark-600"
+                                  title="Verwijderen"
+                                >
+                                  <Trash2 size={12} />
+                                  Verwijder
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -3857,16 +3879,33 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                               Markeer betaald
                             </button>
                           )}
-                          {selectedOnBoard.length === 1 && onCreateCreditNote && focusedSelected && (
+                          {selectedDrafts.length > 0 && (
                             <button
                               type="button"
-                              onClick={async () => {
-                                const tenant = getInvoiceTenant(focusedSelected);
-                                if (!tenant) return;
-                                await showInvoicePreview(focusedSelected);
-                              }}
+                              onClick={() => handleBatchStatusChange('sent', selectedDrafts)}
+                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-500"
+                            >
+                              <Send size={16} />
+                              Markeer verstuurd
+                            </button>
+                          )}
+                          {selectedDeletable.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleBatchDelete(selectedDeletable)}
+                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-red-700 text-white text-sm font-medium hover:bg-red-600"
+                            >
+                              <Trash2 size={16} />
+                              Verwijder
+                            </button>
+                          )}
+                          {selectedOnBoard.length === 1 && focusedSelected && (
+                            <button
+                              type="button"
+                              onClick={() => showInvoicePreview(focusedSelected)}
                               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-dark-700 border border-dark-500 text-gray-200 text-sm font-medium hover:bg-dark-600"
                             >
+                              <Eye size={16} />
                               Preview
                             </button>
                           )}

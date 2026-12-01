@@ -1,6 +1,8 @@
 import {
+  assignOverlapLanes,
   bookingTileLayout,
   filterBookingsForDayView,
+  shouldIgnoreContainerActivation,
   matchesDayViewFilter,
   parseTimeToMinutes,
   shiftIsoDate,
@@ -58,6 +60,27 @@ function assert(condition: unknown, message: string): asserts condition {
   assert(showBookingPrimaryActions('pending', true) === true, 'pending+focus shows actions');
   assert(showBookingPrimaryActions('pending', false) === false, 'pending without focus hides');
   assert(showBookingPrimaryActions('confirmed', true) === false, 'confirmed never shows accept');
+}
+
+{
+  const overlapping = [
+    { id: 'a', booking_date: '2026-04-01', start_time: '10:00', end_time: '12:00', status: 'pending' },
+    { id: 'b', booking_date: '2026-04-01', start_time: '11:00', end_time: '13:00', status: 'confirmed' },
+    { id: 'c', booking_date: '2026-04-01', start_time: '14:00', end_time: '15:00', status: 'confirmed' },
+  ];
+  const lanes = assignOverlapLanes(overlapping);
+  assert(lanes.get('a')?.laneCount === 2, 'overlap cluster has 2 lanes');
+  assert(lanes.get('b')?.laneCount === 2, 'overlap peer shares laneCount');
+  assert(lanes.get('a')?.lane !== lanes.get('b')?.lane, 'overlapping bookings get different lanes');
+  assert(lanes.get('c')?.laneCount === 1 && lanes.get('c')?.lane === 0, 'non-overlap alone in its cluster');
+}
+
+{
+  const outer = { id: 'outer' };
+  const inner = { id: 'inner' };
+  assert(shouldIgnoreContainerActivation(inner, outer) === true, 'nested target ignored');
+  assert(shouldIgnoreContainerActivation(outer, outer) === false, 'self target handled');
+  assert(shouldIgnoreContainerActivation(null, outer) === true, 'null target ignored');
 }
 
 console.log('bookingDayView.test.ts ok');

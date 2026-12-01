@@ -37,6 +37,14 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 {
+  const partial = [
+    { id: 'p1', status: 'overdue', amount: 1000, applied_credit: 200, paid_amount: 100 },
+    { id: 'p2', status: 'sent', amount: 500, applied_credit: 0, paid_amount: 0 },
+  ];
+  assert(sumInvoiceAmounts(partial) === 1200, 'sums open remainder after credit/paid');
+}
+
+{
   assert(calendarDaysBetween('2026-04-01', '2026-04-01') === 0, 'same day');
   assert(calendarDaysBetween('2026-04-01', '2026-04-11') === 10, 'ten days');
   assert(calendarDaysBetween('2026-03-28', '2026-04-02') === 5, 'cross month');

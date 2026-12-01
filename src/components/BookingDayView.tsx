@@ -3,10 +3,12 @@ import { Check, ChevronLeft, ChevronRight, MoreHorizontal, X } from 'lucide-reac
 import {
   DAY_VIEW_END_HOUR,
   DAY_VIEW_START_HOUR,
+  assignOverlapLanes,
   bookingTileLayout,
   dayViewHourLabels,
   filterBookingsForDayView,
   formatDayViewDateLabel,
+  shouldIgnoreContainerActivation,
   shiftIsoDate,
   showBookingPrimaryActions,
   type DayViewFilter,
@@ -38,6 +40,7 @@ type BookingDayViewProps = {
 };
 
 const PIXELS_PER_HOUR = 72;
+const FOCUSED_ACTIONS_MIN_HEIGHT = 108;
 
 function customerLabel(booking: DayViewBookingItem): string {
   if (booking.booking_type === 'external') {
@@ -79,6 +82,8 @@ export function BookingDayView({
     () => filterBookingsForDayView(bookings, dayIso, filter, todayIso),
     [bookings, dayIso, filter, todayIso],
   );
+
+  const overlapLanes = useMemo(() => assignOverlapLanes(dayBookings), [dayBookings]);
 
   const hourLabels = dayViewHourLabels(DAY_VIEW_START_HOUR, DAY_VIEW_END_HOUR);
   const timelineHeight = (DAY_VIEW_END_HOUR - DAY_VIEW_START_HOUR) * PIXELS_PER_HOUR;
@@ -184,34 +189,49 @@ export function BookingDayView({
 
             {dayBookings.map((booking) => {
               const layout = bookingTileLayout(booking, { pixelsPerHour: PIXELS_PER_HOUR });
+              const placement = overlapLanes.get(booking.id) || { lane: 0, laneCount: 1 };
               const focused = focusedId === booking.id;
               const showActions = !loggedInTenantId && showBookingPrimaryActions(booking.status, focused);
               const isPending = booking.status === 'pending';
+              const laneGap = 4;
+              const laneWidth = `calc((100% - 1.5rem - ${(placement.laneCount - 1) * laneGap}px) / ${placement.laneCount})`;
+              const left = `calc(0.75rem + (${placement.lane} * (${laneWidth} + ${laneGap}px)))`;
+              const baseHeight = Math.max(layout.heightPx - 8, 56);
+              const tileHeight = focused
+                ? Math.max(baseHeight, FOCUSED_ACTIONS_MIN_HEIGHT)
+                : baseHeight;
 
               return (
                 <div
                   key={booking.id}
                   data-booking-tile={booking.id}
                   data-focused={focused ? 'true' : 'false'}
+                  data-lane={placement.lane}
+                  data-lane-count={placement.laneCount}
                   tabIndex={0}
                   onClick={(e) => {
                     e.stopPropagation();
                     setFocusedId((current) => (current === booking.id ? null : booking.id));
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setFocusedId((current) => (current === booking.id ? null : booking.id));
-                    }
+                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                    if (shouldIgnoreContainerActivation(e.target, e.currentTarget)) return;
+                    e.preventDefault();
+                    setFocusedId((current) => (current === booking.id ? null : booking.id));
                   }}
-                  className={`absolute left-3 right-3 rounded-lg px-3 py-2 transition-all duration-150 cursor-pointer overflow-hidden ${
+                  className={`absolute rounded-lg px-3 py-2 transition-all duration-150 cursor-pointer ${
                     focused
-                      ? 'bg-dark-800 border-2 border-gold-500 shadow-lg z-20'
+                      ? 'bg-dark-800 border-2 border-gold-500 shadow-lg z-30 overflow-visible'
                       : isPending
-                        ? 'bg-dark-800/90 border border-amber-600/50 hover:border-gold-500/60 z-10'
-                        : 'bg-dark-800/70 border border-dark-600 hover:border-gold-500/40 z-10'
+                        ? 'bg-dark-800/90 border border-amber-600/50 hover:border-gold-500/60 z-10 overflow-hidden'
+                        : 'bg-dark-800/70 border border-dark-600 hover:border-gold-500/40 z-10 overflow-hidden'
                   }`}
-                  style={{ top: layout.topPx + 4, height: Math.max(layout.heightPx - 8, 56) }}
+                  style={{
+                    top: layout.topPx + 4,
+                    height: tileHeight,
+                    left,
+                    width: laneWidth,
+                  }}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

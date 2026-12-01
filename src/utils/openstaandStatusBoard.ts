@@ -1,8 +1,12 @@
 /** Partition Openstaand invoices into statusboard columns (Te laat · Verstuurd · Concept). */
 
+import { openInvoiceAmount } from './invoiceBalance';
+
 export type OpenstaandBoardStatus = {
   status?: string | null;
   amount?: number | null;
+  applied_credit?: number | null;
+  paid_amount?: number | null;
   due_date?: string | null;
   invoice_date?: string | null;
 };
@@ -63,8 +67,17 @@ export function partitionOpenstaandBoard<T extends OpenstaandBoardStatus>(invoic
   return { overdue, sent, draft };
 }
 
+/** Open remainder after credits and recorded payments. */
+export function openstaandOpenAmount(invoice: OpenstaandBoardStatus): number {
+  return openInvoiceAmount(
+    Number(invoice.amount) || 0,
+    Number(invoice.applied_credit) || 0,
+    Number(invoice.paid_amount) || 0,
+  );
+}
+
 export function sumInvoiceAmounts<T extends OpenstaandBoardStatus>(invoices: T[]): number {
-  return invoices.reduce((sum, inv) => sum + (Number(inv.amount) || 0), 0);
+  return invoices.reduce((sum, inv) => sum + openstaandOpenAmount(inv), 0);
 }
 
 /** Whole calendar days between two YYYY-MM-DD dates (positive when `from` is before `to`). */

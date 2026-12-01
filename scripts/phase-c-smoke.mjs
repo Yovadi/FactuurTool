@@ -37,6 +37,25 @@ const mockBookings = [
     office_spaces: { space_number: 'Zaal A' },
   },
   {
+    id: 'b-overlap-room',
+    space_id: 's2',
+    tenant_id: 't1',
+    external_customer_id: null,
+    booking_date: todayIso,
+    start_time: '10:30:00',
+    end_time: '11:30:00',
+    hourly_rate: 25,
+    total_hours: 1,
+    total_amount: 25,
+    status: 'confirmed',
+    notes: '',
+    invoice_id: null,
+    booking_type: 'tenant',
+    tenants: { name: 'Overlap', company_name: 'Overlap Co' },
+    external_customers: null,
+    office_spaces: { space_number: 'Zaal B' },
+  },
+  {
     id: 'b-confirmed-internal',
     space_id: 's2',
     tenant_id: 't1',
@@ -265,11 +284,19 @@ async function main() {
   if (!dayClass?.includes('bg-gold-500')) throw new Error('Dag is not active by default');
 
   await page.locator('text=Acme BV').first().waitFor({ timeout: 15000 });
+  await page.locator('text=Overlap Co').first().waitFor({ timeout: 5000 });
+  const acmeLane = await page.locator('[data-booking-tile="b-pending"]').getAttribute('data-lane');
+  const overlapLane = await page.locator('[data-booking-tile="b-overlap-room"]').getAttribute('data-lane');
+  const acmeLaneCount = await page.locator('[data-booking-tile="b-pending"]').getAttribute('data-lane-count');
+  if (acmeLane === overlapLane) throw new Error('Overlapping tiles share the same lane');
+  if (acmeLaneCount !== '2') throw new Error(`Expected laneCount 2, got ${acmeLaneCount}`);
   await saveShot(page, '01-vergaderruimte-day-default.png');
 
   await page.locator('text=Acme BV').first().click();
   await page.getByRole('button', { name: 'Accepteer', exact: true }).waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Weiger', exact: true }).waitFor({ timeout: 5000 });
+  const focusedHeight = await page.locator('[data-booking-tile="b-pending"]').evaluate((el) => el.getBoundingClientRect().height);
+  if (focusedHeight < 100) throw new Error(`Focused tile too short for actions: ${focusedHeight}`);
   await saveShot(page, '02-vergaderruimte-day-focused.png');
 
   await page.getByRole('button', { name: 'Intern', exact: true }).click();
@@ -298,13 +325,28 @@ async function main() {
   await overdueColumn.getByText('Tracklab BV', { exact: true }).click();
   await page.getByRole('button', { name: 'Markeer betaald' }).first().waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Preview' }).first().waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Verwijder' }).first().waitFor({ timeout: 5000 });
   await saveShot(page, '06-openstaand-card-actions.png');
 
   await overdueColumn.locator('button[aria-label="Selecteer factuur"]').first().click();
   await page.locator('text=geselecteerd').first().waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Markeer betaald' }).first().waitFor({ timeout: 5000 });
   await saveShot(page, '07-openstaand-bulk-bar.png');
 
-  console.log(JSON.stringify({ ok: true, dayDefault: true, media: MEDIA, out: OUT }, null, 2));
+  // Concept bulk: Markeer verstuurd
+  const conceptColumn = page.locator('h3', { hasText: 'Concept' }).locator('xpath=ancestor::div[contains(@class,"flex-col")][1]');
+  await conceptColumn.locator('button[aria-label="Selecteer factuur"]').first().click();
+  await page.getByRole('button', { name: 'Markeer verstuurd' }).first().waitFor({ timeout: 5000 });
+  await saveShot(page, '08-openstaand-bulk-draft-send.png');
+
+  console.log(JSON.stringify({
+    ok: true,
+    dayDefault: true,
+    overlapLanes: { acmeLane, overlapLane, acmeLaneCount },
+    focusedHeight,
+    media: MEDIA,
+    out: OUT,
+  }, null, 2));
   await browser.close();
 }
 
