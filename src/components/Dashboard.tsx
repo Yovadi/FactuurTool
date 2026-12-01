@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { AlertCircle, Calendar, Clock, FileText, DollarSign, CheckCircle, Check, XCircle, AlertTriangle, Home, ChevronDown, ChevronUp, ArrowRight } from 'lucide-react';
 import { SkeletonDashboard } from './SkeletonLoader';
@@ -16,6 +16,16 @@ import {
 } from '../utils/dashboardInvoiceKind';
 import { getCurrentDateString } from '../utils/dateHelpers';
 import { shiftYearMonth } from '../utils/leaseInvoiceEligibility';
+import { buildAttentionTiles, type AttentionTile, type AttentionTileTone } from '../utils/dashboardAttentionTiles';
+import { useNightJobSummary } from '../utils/useNightJobSummary';
+
+const attentionBadgeClass: Record<AttentionTileTone, string> = {
+  danger: 'bg-red-900/50 text-red-300 border-red-800/60',
+  warning: 'bg-amber-900/40 text-amber-300 border-amber-800/50',
+  info: 'bg-blue-900/40 text-blue-300 border-blue-800/50',
+  success: 'bg-green-900/40 text-green-300 border-green-800/50',
+  neutral: 'bg-dark-700 text-gray-300 border-dark-600',
+};
 
 const emptyRevenueSplit: InvoiceRevenueSplit = { huur: 0, boeking: 0, borg: 0, overig: 0 };
 
@@ -155,6 +165,12 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNaviga
   const [draftAmount, setDraftAmount] = useState(0);
   const [outstandingAmount, setOutstandingAmount] = useState(0);
   const { totalItems: unbilledCount, totalAmount: unbilledAmount, groups: unbilledGroups } = useUnbilledItems();
+  const {
+    summary: nightJobSummary,
+    loadError: nightJobLoadError,
+    fetchGeneration: nightJobFetchGeneration,
+  } = useNightJobSummary(isActive);
+  const pendingSectionRef = useRef<HTMLDivElement | null>(null);
   const [unbilledExpanded, setUnbilledExpanded] = useState(false);
   const [overdueExpanded, setOverdueExpanded] = useState(false);
   const [outstandingExpanded, setOutstandingExpanded] = useState(false);
@@ -348,6 +364,40 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNaviga
   };
   const bookingIncomeTotal = stats.bookingIncomeInternal + stats.bookingIncomeExternal;
   const bookingIncomePreviousTotal = stats.bookingIncomeInternalPrevious + stats.bookingIncomeExternalPrevious;
+  const attentionTiles = buildAttentionTiles({
+    overdueCount: overdueInvoices.length,
+    overdueAmount: overdueAmount,
+    outstandingCount: outstandingInvoices.length,
+    outstandingAmount: outstandingAmount,
+    draftCount: draftInvoices.length,
+    draftAmount: draftAmount,
+    unbilledCount,
+    unbilledAmount,
+    unbilledMonthLabel: unbilledGroups[0]?.monthLabel?.split(' ')[0]?.toLowerCase() || null,
+    pendingCount: pendingBookings.length,
+    nightJobSummary,
+    nightJobLoadError,
+  });
+
+  const handleAttentionTile = (tile: AttentionTile) => {
+    switch (tile.navigate) {
+      case 'outstanding':
+        onNavigateToDebtors?.('outstanding');
+        break;
+      case 'te-factureren': {
+        const month = unbilledGroups[0]?.month;
+        if (month && onNavigateToInvoicing) onNavigateToInvoicing(month);
+        else onNavigateToDebtors?.('te-factureren');
+        break;
+      }
+      case 'automations':
+        onNavigateToAutomations?.();
+        break;
+      case 'pending':
+        pendingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        break;
+    }
+  };
 
   if (loading) {
     return <SkeletonDashboard />;
@@ -364,11 +414,46 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNaviga
         </div>
       )}
 
+      {attentionTiles.length > 0 && (
+        <section className="mb-6">
+          <p className="text-xs uppercase tracking-wider text-gold-500 font-medium mb-3">Wat vraagt aandacht?</p>
+          <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 ${
+            attentionTiles.length >= 5 ? 'xl:grid-cols-5' : attentionTiles.length === 4 ? 'xl:grid-cols-4' : 'xl:grid-cols-3'
+          }`}>
+            {attentionTiles.map((tile, index) => (
+              <button
+                key={tile.id}
+                type="button"
+                onClick={() => handleAttentionTile(tile)}
+                className={`text-left bg-dark-900 rounded-xl border p-4 transition-all duration-150 hover:border-gold-500/70 active:scale-[0.99] focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-500 ${
+                  index === 0 ? 'border-gold-500/80' : 'border-dark-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <span className="text-sm font-semibold text-gray-100">{tile.title}</span>
+                  <span className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded border font-medium ${attentionBadgeClass[tile.tone]}`}>
+                    {tile.badge}
+                  </span>
+                </div>
+                <p className="text-3xl font-semibold text-gray-50 tabular-nums leading-none">{tile.countLabel}</p>
+                <p className="text-xs text-gray-400 mt-2">{tile.detail}</p>
+                <p className="mt-3 text-xs font-medium text-gold-500 inline-flex items-center gap-1">
+                  → {tile.cta}
+                </p>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="bg-dark-900 rounded-xl border border-dark-700 mb-6 overflow-hidden">
+        <div className="px-5 sm:px-6 pt-4 pb-1">
+          <p className="text-xs uppercase tracking-wider text-gray-500 font-medium">Context</p>
+        </div>
         <div className="grid grid-cols-1 lg:grid-cols-2">
-          <div className="p-5 sm:p-6">
+          <div className="p-5 sm:p-6 pt-3">
             <p className="text-xs uppercase tracking-wider text-gold-500 font-medium">Gefactureerd deze maand</p>
-            <p className="text-xs text-gray-500 mt-1">Facturen die deze maand zijn gemaakt</p>
+            <p className="text-xs text-gray-500 mt-1">Facturen die deze maand zijn gemaakt · {euro(stats.revenueThisMonth)}</p>
             <div className="mt-2 divide-y divide-dark-800">
               <div className="flex items-baseline justify-between gap-4 py-3">
                 <div className="min-w-0">
@@ -407,7 +492,10 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNaviga
 
           <div className="p-5 sm:p-6 border-t lg:border-t-0 lg:border-l border-dark-700">
             <p className="text-xs uppercase tracking-wider text-gold-500 font-medium">Nog te innen</p>
-            <p className="text-xs text-gray-500 mt-1">Openstaande facturen. Het rode streepje is het te late deel.</p>
+            <p className="text-xs text-gray-500 mt-1">
+              Openstaande facturen · <span className="text-gold-500 font-medium tabular-nums">{euro(stats.totalReceivable)}</span>
+              {stats.overdueReceivable > 0 ? ` · waarvan ${euro(stats.overdueReceivable)} te laat` : ''}
+            </p>
             <div className="mt-2 divide-y divide-dark-800">
               <div onClick={() => onNavigateToDebtors?.('outstanding')} className="py-3 cursor-pointer">
                 <div className="flex items-baseline justify-between gap-4">
@@ -463,9 +551,15 @@ export function Dashboard({ onNavigateToDebtors, onNavigateToInvoicing, onNaviga
         </div>
       </section>
 
-      <NightJobStatusPanel onNavigateToAutomations={onNavigateToAutomations} isActive={isActive} />
+      <NightJobStatusPanel
+        onNavigateToAutomations={onNavigateToAutomations}
+        isActive={isActive}
+        summary={nightJobSummary}
+        loadError={nightJobLoadError}
+        fetchGeneration={nightJobFetchGeneration}
+      />
 
-      <div className={`grid grid-cols-1 gap-6 mb-6 items-start ${pendingBookings.length > 0 ? 'lg:grid-cols-2' : ''}`}>
+      <div ref={pendingSectionRef} className={`grid grid-cols-1 gap-6 mb-6 items-start ${pendingBookings.length > 0 ? 'lg:grid-cols-2' : ''}`}>
       {pendingBookings.length > 0 ? (
       <div className="bg-dark-900 rounded-lg shadow-sm border border-dark-700 p-6">
         <div className="flex items-center gap-3 mb-4">

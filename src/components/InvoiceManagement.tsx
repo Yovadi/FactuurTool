@@ -162,6 +162,8 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
     spaces: any[];
   } | null>(null);
   const [selectedInvoices, setSelectedInvoices] = useState<Set<string>>(new Set());
+  /** Progressive disclosure: row icon actions appear after select or expand. */
+  const [expandedInvoiceId, setExpandedInvoiceId] = useState<string | null>(null);
   /** Bulk delete is scoped to the section that opened the confirm dialog. */
   const [bulkDeleteIds, setBulkDeleteIds] = useState<string[]>([]);
   const [emailComposeData, setEmailComposeData] = useState<{
@@ -3295,19 +3297,28 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
           const renderInvoiceRow = (invoice: InvoiceWithDetails, showDueDate: boolean) => {
             const tenant = getInvoiceTenant(invoice);
             const displayName = tenant?.company_name || 'Onbekende huurder';
+            const isSelected = selectedInvoices.has(invoice.id);
+            const isExpanded = expandedInvoiceId === invoice.id;
+            const showRowActions = isSelected || isExpanded;
 
             return (
               <tr
                 key={invoice.id}
-                onClick={() => showInvoicePreview(invoice)}
-                className="border-b border-dark-600 hover:bg-dark-800 hover:border-gold-500 transition-colors cursor-pointer"
+                onClick={() => {
+                  setExpandedInvoiceId((current) => (current === invoice.id ? null : invoice.id));
+                }}
+                className={`border-b transition-colors cursor-pointer ${
+                  isExpanded || isSelected
+                    ? 'bg-dark-800/80 border-gold-500'
+                    : 'border-dark-600 hover:bg-dark-800 hover:border-gold-500/60'
+                }`}
               >
                 <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
                   <button
                     onClick={() => toggleSelectInvoice(invoice.id)}
                     className="text-gray-300 hover:text-gold-500 transition-colors"
                   >
-                    {selectedInvoices.has(invoice.id) ? (
+                    {isSelected ? (
                       <CheckSquare size={18} />
                     ) : (
                       <Square size={18} />
@@ -3364,47 +3375,72 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                     {getStatusLabel(invoice.status)}
                   </span>
                 </td>
-                <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                  <div className="flex gap-1 justify-end">
-                    {invoice.status === 'sent' && (
+                <td
+                  className="px-4 py-3"
+                  onClick={showRowActions ? (e) => e.stopPropagation() : undefined}
+                >
+                  {showRowActions ? (
+                    <div className="flex gap-1 justify-end items-center opacity-100 transition-opacity duration-150">
                       <button
-                        onClick={() => {
-                          revertToDraft(invoice.id);
-                        }}
-                        className="text-amber-500 hover:text-amber-400 transition-colors p-1.5 rounded hover:bg-dark-700"
-                        title="Terug naar concept"
+                        onClick={() => showInvoicePreview(invoice)}
+                        className="text-gold-500 hover:text-gold-400 transition-colors p-1.5 rounded hover:bg-dark-700"
+                        title="Preview"
                       >
-                        <RotateCcw size={18} />
+                        <Eye size={18} />
                       </button>
-                    )}
-                    {(invoice.status === 'sent' || invoice.status === 'overdue') && (
-                      <button
-                        onClick={() => handleMarkAsPaid(invoice.id)}
-                        disabled={markingPaidId === invoice.id}
-                        className="text-green-500 hover:text-green-400 transition-colors p-1.5 rounded hover:bg-dark-700 disabled:opacity-50"
-                        title="Markeer als betaald"
-                      >
-                        {markingPaidId === invoice.id ? (
-                          <Loader2 size={18} className="animate-spin" />
-                        ) : (
-                          <Check size={18} />
-                        )}
-                      </button>
-                    )}
-                    {(invoice.status === 'draft' || invoice.status === 'overdue') && (
-                      <button
-                        onClick={() => {
-                          setShowDeleteConfirm(invoice.id);
-                          setDeleteError('');
-                          setDeletePassword('');
-                        }}
-                        className="text-red-500 hover:text-red-400 transition-colors p-1.5 rounded hover:bg-dark-700"
-                        title="Verwijderen"
-                      >
-                        <Trash2 size={18} />
-                      </button>
-                    )}
-                  </div>
+                      {invoice.status === 'sent' && (
+                        <button
+                          onClick={() => {
+                            revertToDraft(invoice.id);
+                          }}
+                          className="text-amber-500 hover:text-amber-400 transition-colors p-1.5 rounded hover:bg-dark-700"
+                          title="Terug naar concept"
+                        >
+                          <RotateCcw size={18} />
+                        </button>
+                      )}
+                      {(invoice.status === 'sent' || invoice.status === 'overdue') && (
+                        <button
+                          onClick={() => handleMarkAsPaid(invoice.id)}
+                          disabled={markingPaidId === invoice.id}
+                          className="text-green-500 hover:text-green-400 transition-colors p-1.5 rounded hover:bg-dark-700 disabled:opacity-50"
+                          title="Markeer als betaald"
+                        >
+                          {markingPaidId === invoice.id ? (
+                            <Loader2 size={18} className="animate-spin" />
+                          ) : (
+                            <Check size={18} />
+                          )}
+                        </button>
+                      )}
+                      {(invoice.status === 'draft' || invoice.status === 'overdue') && (
+                        <button
+                          onClick={() => {
+                            setShowDeleteConfirm(invoice.id);
+                            setDeleteError('');
+                            setDeletePassword('');
+                          }}
+                          className="text-red-500 hover:text-red-400 transition-colors p-1.5 rounded hover:bg-dark-700"
+                          title="Verwijderen"
+                        >
+                          <Trash2 size={18} />
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="flex justify-end items-center h-[30px] w-full text-gray-600 text-sm tracking-widest hover:text-gray-400 transition-colors"
+                      title="Toon acties"
+                      aria-label="Toon acties"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpandedInvoiceId((current) => (current === invoice.id ? null : invoice.id));
+                      }}
+                    >
+                      <span aria-hidden="true">···</span>
+                    </button>
+                  )}
                 </td>
               </tr>
             );

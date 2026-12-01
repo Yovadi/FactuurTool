@@ -1,22 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle, AlertTriangle, XCircle, Zap, Clock } from 'lucide-react';
-import { supabase } from '../lib/supabase';
 import {
   formatNightJobDateTime,
-  SCHEDULED_JOBS_CHANGED_EVENT,
-  summarizeNightJobs,
   type NightJobHealth,
-  type NightJobRow,
   type NightJobSummary,
 } from '../utils/nightJobStatus';
+import { shouldAutoExpandNightJobs } from '../utils/nightJobAutoExpand';
 
 type NightJobStatusPanelProps = {
   onNavigateToAutomations?: () => void;
-  /** When false (hidden Overzicht tab), skip polling; reload when true again. */
+  /** When false (hidden Overzicht tab), parent skips polling; used for auto-expand reset. */
   isActive?: boolean;
+  summary: NightJobSummary | null;
+  loadError?: boolean;
+  /** Bumps after each active fetch from useNightJobSummary. */
+  fetchGeneration?: number;
 };
-
-const REFRESH_INTERVAL_MS = 60_000;
 
 const healthTone: Record<NightJobHealth, {
   border: string;
@@ -52,91 +51,50 @@ const statusLabel: Record<string, string> = {
   disabled: 'Uit',
 };
 
-export function NightJobStatusPanel({ onNavigateToAutomations, isActive = true }: NightJobStatusPanelProps) {
-  const [summary, setSummary] = useState<NightJobSummary | null>(null);
+export function NightJobStatusPanel({
+  onNavigateToAutomations,
+  isActive = true,
+  summary,
+  loadError = false,
+  fetchGeneration = 0,
+}: NightJobStatusPanelProps) {
   const [expanded, setExpanded] = useState(false);
-  const [loadError, setLoadError] = useState(false);
   const userCollapsedRef = useRef(false);
+  const pendingFreshExpandRef = useRef(false);
+  const baselineGenerationRef = useRef(0);
+  const fetchGenerationRef = useRef(fetchGeneration);
+  fetchGenerationRef.current = fetchGeneration;
 
   useEffect(() => {
-    let cancelled = false;
-
-    const applySummary = (rows: NightJobRow[], autoExpand: boolean) => {
-      const next = summarizeNightJobs(rows);
-      setSummary(next);
-      if (autoExpand && !userCollapsedRef.current && (next.health === 'error' || next.health === 'stale')) {
-        setExpanded(true);
-      }
-    };
-
-    const load = async (autoExpand: boolean) => {
-      const { data, error } = await supabase
-        .from('scheduled_jobs')
-        .select('job_type, last_run_at, next_run_at, is_enabled, last_run_status, last_error')
-        .order('created_at', { ascending: true });
-
-      if (cancelled) return;
-
-      if (error) {
-        // Pre-migration DB: columns may be missing — fall back without status fields.
-        const fallback = await supabase
-          .from('scheduled_jobs')
-          .select('job_type, last_run_at, next_run_at, is_enabled')
-          .order('created_at', { ascending: true });
-        if (cancelled) return;
-        if (fallback.error || !fallback.data) {
-          setLoadError(true);
-          setSummary(null);
-          return;
-        }
-        setLoadError(false);
-        applySummary(fallback.data as NightJobRow[], autoExpand);
-        return;
-      }
-
-      setLoadError(false);
-      applySummary((data || []) as NightJobRow[], autoExpand);
-    };
-
-    // Always listen: Overzicht stays mounted (display:none), so toggles in
-    // Automatiseringen must refresh this panel even while inactive.
-    const onJobsChanged = () => {
-      load(false);
-    };
-    window.addEventListener(SCHEDULED_JOBS_CHANGED_EVENT, onJobsChanged);
-
     if (!isActive) {
-      return () => {
-        cancelled = true;
-        window.removeEventListener(SCHEDULED_JOBS_CHANGED_EVENT, onJobsChanged);
-      };
+      pendingFreshExpandRef.current = false;
+      return;
     }
-
     userCollapsedRef.current = false;
-    load(true);
-
-    const refreshIfVisible = () => {
-      if (document.visibilityState === 'visible') {
-        load(false);
-      }
-    };
-
-    window.addEventListener('focus', refreshIfVisible);
-    document.addEventListener('visibilitychange', refreshIfVisible);
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        load(false);
-      }
-    }, REFRESH_INTERVAL_MS);
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener(SCHEDULED_JOBS_CHANGED_EVENT, onJobsChanged);
-      window.removeEventListener('focus', refreshIfVisible);
-      document.removeEventListener('visibilitychange', refreshIfVisible);
-      window.clearInterval(intervalId);
-    };
+    pendingFreshExpandRef.current = true;
+    // Snapshot current generation; wait for a newer fetch after this activation.
+    baselineGenerationRef.current = fetchGenerationRef.current;
   }, [isActive]);
+
+  useEffect(() => {
+    if (!isActive || !pendingFreshExpandRef.current) return;
+    if (fetchGeneration <= baselineGenerationRef.current) return;
+
+    const shouldExpand = shouldAutoExpandNightJobs({
+      isActive,
+      pendingFreshExpand: pendingFreshExpandRef.current,
+      fetchGeneration,
+      baselineGeneration: baselineGenerationRef.current,
+      userCollapsed: userCollapsedRef.current,
+      health: summary?.health,
+    });
+
+    // Consume the pending fresh-expand slot once a newer fetch arrives (match old load(true)).
+    pendingFreshExpandRef.current = false;
+    if (shouldExpand) {
+      setExpanded(true);
+    }
+  }, [isActive, summary, fetchGeneration]);
 
   if (loadError) {
     return (
