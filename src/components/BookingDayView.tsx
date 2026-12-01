@@ -40,8 +40,6 @@ type BookingDayViewProps = {
 };
 
 const PIXELS_PER_HOUR = 72;
-/** Visual height of the floating action popover (approx). */
-const ACTION_POPOVER_HEIGHT = 52;
 
 function customerLabel(booking: DayViewBookingItem): string {
   if (booking.booking_type === 'external') {
@@ -198,10 +196,11 @@ export function BookingDayView({
               const laneGap = 4;
               const laneWidth = `calc((100% - 1.5rem - ${(placement.laneCount - 1) * laneGap}px) / ${placement.laneCount})`;
               const left = `calc(0.75rem + (${placement.lane} * (${laneWidth} + ${laneGap}px)))`;
-              // Keep layout height at duration size so later same-lane tiles stay clickable.
+              // Keep layout height at duration size; actions stay inside the tile so
+              // consecutive same-lane bookings are never covered by an external popover.
               const tileHeight = Math.max(layout.heightPx - 8, 56);
               const tileTop = layout.topPx + 4;
-              const openActionsUp = tileTop + tileHeight + ACTION_POPOVER_HEIGHT > timelineHeight - 4;
+              const showActionBar = focused && (showActions || showEdit);
 
               return (
                 <div
@@ -221,12 +220,12 @@ export function BookingDayView({
                     e.preventDefault();
                     setFocusedId((current) => (current === booking.id ? null : booking.id));
                   }}
-                  className={`absolute rounded-lg px-3 py-2 transition-all duration-150 cursor-pointer ${
+                  className={`absolute rounded-lg px-3 py-2 transition-all duration-150 cursor-pointer overflow-hidden ${
                     focused
-                      ? 'bg-dark-800 border-2 border-gold-500 shadow-lg z-20 overflow-visible'
+                      ? 'bg-dark-800 border-2 border-gold-500 shadow-lg z-20'
                       : isPending
-                        ? 'bg-dark-800/90 border border-amber-600/50 hover:border-gold-500/60 z-10 overflow-hidden'
-                        : 'bg-dark-800/70 border border-dark-600 hover:border-gold-500/40 z-10 overflow-hidden'
+                        ? 'bg-dark-800/90 border border-amber-600/50 hover:border-gold-500/60 z-10'
+                        : 'bg-dark-800/70 border border-dark-600 hover:border-gold-500/40 z-10'
                   }`}
                   style={{
                     top: tileTop,
@@ -235,9 +234,9 @@ export function BookingDayView({
                     width: laneWidth,
                   }}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-gray-100">
+                  <div className={`flex h-full min-h-0 flex-col ${showActionBar ? 'gap-1.5' : ''}`}>
+                    <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+                      <div className="text-sm font-semibold text-gray-100 truncate">
                         {layout.startLabel}–{layout.endLabel}
                         {booking.office_spaces?.space_number ? (
                           <span className="ml-2 text-gray-400 font-medium">
@@ -253,50 +252,48 @@ export function BookingDayView({
                         </span>
                       </div>
                     </div>
-                  </div>
 
-                  {focused && (showActions || showEdit) && (
-                    <div
-                      data-booking-actions={booking.id}
-                      data-actions-placement={openActionsUp ? 'above' : 'below'}
-                      className={`absolute left-0 right-0 z-40 flex flex-wrap items-center gap-2 rounded-lg border border-gold-500/60 bg-dark-800 px-2 py-1.5 shadow-xl ${
-                        openActionsUp ? 'bottom-full mb-1' : 'top-full mt-1'
-                      }`}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {showActions && (
-                        <>
+                    {showActionBar && (
+                      <div
+                        data-booking-actions={booking.id}
+                        data-actions-placement="inside"
+                        className="flex flex-shrink-0 flex-wrap items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {showActions && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onAccept(booking.id)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gold-500 text-white text-sm font-medium hover:bg-gold-400 transition-colors"
+                            >
+                              <Check size={14} />
+                              Accepteer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onReject(booking.id)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-dark-700 border border-dark-500 text-gray-200 text-sm font-medium hover:bg-red-700/80 hover:border-red-600 transition-colors"
+                            >
+                              <X size={14} />
+                              Weiger
+                            </button>
+                          </>
+                        )}
+                        {showEdit && onEdit && (
                           <button
                             type="button"
-                            onClick={() => onAccept(booking.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gold-500 text-white text-sm font-medium hover:bg-gold-400 transition-colors"
+                            onClick={() => onEdit(booking)}
+                            className="inline-flex items-center justify-center p-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-dark-700 transition-colors"
+                            title="Meer acties"
+                            aria-label="Meer acties"
                           >
-                            <Check size={14} />
-                            Accepteer
+                            <MoreHorizontal size={16} />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onReject(booking.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-dark-700 border border-dark-500 text-gray-200 text-sm font-medium hover:bg-red-700/80 hover:border-red-600 transition-colors"
-                          >
-                            <X size={14} />
-                            Weiger
-                          </button>
-                        </>
-                      )}
-                      {showEdit && onEdit && (
-                        <button
-                          type="button"
-                          onClick={() => onEdit(booking)}
-                          className="inline-flex items-center justify-center p-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-dark-700 transition-colors"
-                          title="Meer acties"
-                          aria-label="Meer acties"
-                        >
-                          <MoreHorizontal size={16} />
-                        </button>
-                      )}
-                    </div>
-                  )}
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}

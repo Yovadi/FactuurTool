@@ -56,13 +56,14 @@ const mockBookings = [
     office_spaces: { space_number: 'Zaal B' },
   },
   {
+    // Back-to-back after b-pending so focused actions must not cover this tile.
     id: 'b-confirmed-internal',
-    space_id: 's2',
+    space_id: 's1',
     tenant_id: 't1',
     external_customer_id: null,
     booking_date: todayIso,
-    start_time: '13:00:00',
-    end_time: '14:30:00',
+    start_time: '12:00:00',
+    end_time: '13:30:00',
     hourly_rate: 25,
     total_hours: 1.5,
     total_amount: 37.5,
@@ -72,7 +73,7 @@ const mockBookings = [
     booking_type: 'tenant',
     tenants: { name: 'Intern', company_name: 'Intern — team sync' },
     external_customers: null,
-    office_spaces: { space_number: 'Zaal B' },
+    office_spaces: { space_number: 'Zaal A' },
   },
   {
     id: 'b-confirmed-external',
@@ -300,17 +301,29 @@ async function main() {
   const unfocusedSibling = page.locator('[data-booking-tile="b-confirmed-internal"]');
   const siblingClickable = await unfocusedSibling.evaluate((el) => {
     const rect = el.getBoundingClientRect();
+    // Probe near the top of the adjacent tile — where an external popover would steal hits.
     const midX = rect.left + rect.width / 2;
-    const midY = rect.top + rect.height / 2;
-    const hit = document.elementFromPoint(midX, midY);
+    const nearTopY = rect.top + Math.min(12, rect.height / 4);
+    const hit = document.elementFromPoint(midX, nearTopY);
     return Boolean(hit && (hit === el || el.contains(hit)));
   });
-  if (!siblingClickable) throw new Error('Focused tile still covers a later booking');
-  const actionsVisible = await page.locator('[data-booking-actions="b-pending"]').evaluate((el) => {
-    const rect = el.getBoundingClientRect();
-    return rect.height > 0 && rect.width > 0 && getComputedStyle(el).visibility !== 'hidden';
+  if (!siblingClickable) throw new Error('Focused actions still cover a later booking');
+  const actionsBounds = await page.locator('[data-booking-actions="b-pending"]').evaluate((el) => {
+    const actions = el.getBoundingClientRect();
+    const tile = el.closest('[data-booking-tile]')?.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    const visible = actions.height > 0 && actions.width > 0 && style.visibility !== 'hidden';
+    const insideTile = Boolean(
+      tile
+      && actions.top >= tile.top - 1
+      && actions.bottom <= tile.bottom + 1
+      && actions.left >= tile.left - 1
+      && actions.right <= tile.right + 1,
+    );
+    return { visible, insideTile };
   });
-  if (!actionsVisible) throw new Error('Action popover not visible');
+  if (!actionsBounds.visible) throw new Error('Action bar not visible');
+  if (!actionsBounds.insideTile) throw new Error('Action bar extends outside focused tile');
   await saveShot(page, '02-vergaderruimte-day-focused.png');
 
   await page.getByRole('button', { name: 'Intern', exact: true }).click();
@@ -359,7 +372,8 @@ async function main() {
     overlapLanes: { acmeLane, overlapLane, acmeLaneCount },
     focusedHeight,
     siblingClickable,
-    actionsVisible,
+    actionsInsideTile: actionsBounds.insideTile,
+    actionsVisible: actionsBounds.visible,
     media: MEDIA,
     out: OUT,
   }, null, 2));
