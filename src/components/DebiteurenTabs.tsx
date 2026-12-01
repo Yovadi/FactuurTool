@@ -29,6 +29,7 @@ export function DebiteurenTabs({
   const [conceptsExpanded, setConceptsExpanded] = useState(false);
   const [draftStats, setDraftStats] = useState<DraftStats>({ count: 0, amount: 0 });
   const invoiceManagementRef = useRef<InvoiceManagementRef>(null);
+  const conceptsPanelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (initialTab) {
@@ -36,6 +37,13 @@ export function DebiteurenTabs({
       onInitialTabConsumed?.();
     }
   }, [initialTab]);
+
+  // Collapsed concepts stay mounted for draft stats, but must leave tab order / a11y tree.
+  useEffect(() => {
+    const el = conceptsPanelRef.current;
+    if (!el) return;
+    el.inert = !conceptsExpanded;
+  }, [conceptsExpanded, activeTab]);
 
   const tabs: { id: DebiteurenTab; label: string; icon: any }[] = [
     { id: 'te-factureren', label: 'Te factureren', icon: ListChecks },
@@ -107,12 +115,13 @@ export function DebiteurenTabs({
                 </span>
               </button>
 
-              {/* Stay mounted while collapsed so draft stats + refresh keep working. */}
+              {/* Stay mounted while collapsed for draft stats/refresh; inert removes tab order + a11y. */}
               <div
+                ref={conceptsPanelRef}
                 className={
                   conceptsExpanded
                     ? 'flex-1 min-h-0 overflow-hidden mt-2'
-                    : 'h-0 overflow-hidden opacity-0 pointer-events-none'
+                    : 'h-0 overflow-hidden'
                 }
                 aria-hidden={!conceptsExpanded}
               >

@@ -22,7 +22,7 @@ import { getCurrentDateString } from '../utils/dateHelpers';
 import { amsterdamCalendar } from '../utils/amsterdamCalendar';
 import { openInvoiceAmount } from '../utils/invoiceBalance';
 import { invoiceSectionFrameClass } from '../utils/invoiceSectionFrame';
-import { summarizeDraftStats } from '../utils/teFacturerenWorkspace';
+import { shouldPublishDraftStats, summarizeDraftStats } from '../utils/teFacturerenWorkspace';
 import {
   LEASES_CHANGED_EVENT,
   TENANTS_CHANGED_EVENT,
@@ -353,8 +353,9 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
 
   useEffect(() => {
     if (!onDraftStatsChange) return;
+    if (!shouldPublishDraftStats(loading, invoices.length)) return;
     onDraftStatsChange(summarizeDraftStats(invoices));
-  }, [invoices, onDraftStatsChange]);
+  }, [invoices, onDraftStatsChange, loading]);
 
   useEffect(() => {
     const refresh = () => {

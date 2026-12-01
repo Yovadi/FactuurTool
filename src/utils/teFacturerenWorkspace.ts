@@ -55,3 +55,13 @@ export function summarizeDraftStats(invoices: Array<{ status?: string | null; am
   }
   return { count, amount };
 }
+
+/**
+ * Avoid publishing empty draft stats while the first load is still in flight,
+ * so remounts do not flash "Concepten (0)" over a previously known count.
+ * After load completes, empty is a real result and may be published.
+ */
+export function shouldPublishDraftStats(loading: boolean, invoiceCount: number): boolean {
+  if (loading && invoiceCount === 0) return false;
+  return true;
+}

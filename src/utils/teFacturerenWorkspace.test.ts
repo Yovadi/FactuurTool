@@ -3,6 +3,7 @@ import {
   formatSelectionLabel,
   itemInclVat,
   selectionSummary,
+  shouldPublishDraftStats,
   summarizeDraftStats,
 } from './teFacturerenWorkspace';
 
@@ -40,5 +41,10 @@ const drafts = summarizeDraftStats([
   { status: 'draft', amount: '25.5' },
 ]);
 assert(drafts.count === 2 && drafts.amount === 125.5, `draft stats ${drafts.count}/${drafts.amount}`);
+
+assert(!shouldPublishDraftStats(true, 0), 'skip empty publish while loading');
+assert(shouldPublishDraftStats(false, 0), 'publish real empty after load');
+assert(shouldPublishDraftStats(true, 3), 'publish while loading if rows already present');
+assert(shouldPublishDraftStats(false, 3), 'publish after load with rows');
 
 console.log('teFacturerenWorkspace.test.ts: all assertions passed');
