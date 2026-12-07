@@ -160,13 +160,32 @@ function createWindow() {
 }
 
 ipcMain.handle('send-email-with-pdf', async (event, pdfBuffer, to, subject, body, fileName, logoPath) => {
-  try {
-    const fs = require('fs');
-    const os = require('os');
-    const tempDir = os.tmpdir();
-    const sanitizedFileName = (fileName || `invoice-${Date.now()}`).replace(/[<>:"/\\|?*]/g, '_');
-    const tempFilePath = path.join(tempDir, sanitizedFileName + '.pdf');
+  const fs = require('fs');
+  const os = require('os');
+  const tempDir = os.tmpdir();
+  const sanitizedFileName = (fileName || `invoice-${Date.now()}`).replace(/[<>:"/\\|?*]/g, '_');
+  const tempFilePath = path.join(tempDir, sanitizedFileName + '.pdf');
+  let payloadPath = null;
+  let psScriptPath = null;
 
+  const unlinkBestEffort = (filePath) => {
+    if (!filePath) return;
+    try {
+      fs.unlinkSync(filePath);
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') {
+        console.error('Error deleting temp file:', filePath, err);
+      }
+    }
+  };
+
+  const scheduleCleanup = (delayMs, paths) => {
+    setTimeout(() => {
+      for (const filePath of paths) unlinkBestEffort(filePath);
+    }, delayMs);
+  };
+
+  try {
     fs.writeFileSync(tempFilePath, Buffer.from(pdfBuffer));
 
     if (process.platform === 'win32') {
@@ -175,7 +194,7 @@ ipcMain.handle('send-email-with-pdf', async (event, pdfBuffer, to, subject, body
 
         // Never interpolate untrusted mail fields into PowerShell source.
         // Pass JSON via a temp file and bind properties from ConvertFrom-Json.
-        const payloadPath = path.join(tempDir, `outlook-payload-${Date.now()}.json`);
+        payloadPath = path.join(tempDir, `outlook-payload-${Date.now()}.json`);
         fs.writeFileSync(
           payloadPath,
           JSON.stringify({
@@ -199,7 +218,7 @@ ipcMain.handle('send-email-with-pdf', async (event, pdfBuffer, to, subject, body
           '$mail.Display()',
         ].join('\r\n');
 
-        const psScriptPath = path.join(tempDir, `outlook-script-${Date.now()}.ps1`);
+        psScriptPath = path.join(tempDir, `outlook-script-${Date.now()}.ps1`);
         fs.writeFileSync(psScriptPath, psScript, 'utf8');
 
         execFileSync(
@@ -208,15 +227,12 @@ ipcMain.handle('send-email-with-pdf', async (event, pdfBuffer, to, subject, body
           { windowsHide: true }
         );
 
-        setTimeout(() => {
-          try {
-            fs.unlinkSync(tempFilePath);
-            fs.unlinkSync(psScriptPath);
-            fs.unlinkSync(payloadPath);
-          } catch (err) {
-            console.error('Error deleting temp files:', err);
-          }
-        }, 30000);
+        // PDF may still be held by Outlook briefly; payload/script can go immediately.
+        unlinkBestEffort(payloadPath);
+        unlinkBestEffort(psScriptPath);
+        payloadPath = null;
+        psScriptPath = null;
+        scheduleCleanup(30000, [tempFilePath]);
 
         return { success: true };
       } catch (comError) {
@@ -225,32 +241,27 @@ ipcMain.handle('send-email-with-pdf', async (event, pdfBuffer, to, subject, body
         const mailtoUrl = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
         await shell.openExternal(mailtoUrl);
 
-        setTimeout(() => {
-          try {
-            fs.unlinkSync(tempFilePath);
-          } catch (err) {
-            console.error('Error deleting temp file:', err);
-          }
-        }, 10000);
-
+        scheduleCleanup(10000, [tempFilePath]);
         return { success: true, warning: 'PDF niet automatisch bijgevoegd. Voeg handmatig toe.' };
+      } finally {
+        // Always scrub mail payload + script, even if PDF unlink fails or COM falls back.
+        unlinkBestEffort(payloadPath);
+        unlinkBestEffort(psScriptPath);
+        payloadPath = null;
+        psScriptPath = null;
       }
     } else {
       const mailtoUrl = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       await shell.openExternal(mailtoUrl);
 
-      setTimeout(() => {
-        try {
-          fs.unlinkSync(tempFilePath);
-        } catch (err) {
-          console.error('Error deleting temp file:', err);
-        }
-      }, 10000);
-
+      scheduleCleanup(10000, [tempFilePath]);
       return { success: true, warning: 'PDF niet automatisch bijgevoegd. Voeg handmatig toe.' };
     }
   } catch (error) {
     console.error('Error opening email client:', error);
+    unlinkBestEffort(payloadPath);
+    unlinkBestEffort(psScriptPath);
+    unlinkBestEffort(tempFilePath);
     return { success: false, error: error.message };
   }
 });
