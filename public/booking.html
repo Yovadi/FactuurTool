@@ -2815,6 +2815,20 @@
             } catch (_) { /* ignore */ }
         }
 
+        // Escape untrusted strings before any innerHTML / attribute interpolation.
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function escapeAttr(value) {
+            return escapeHtml(value).replace(/`/g, '&#96;');
+        }
+
         function loadStoredBookerProfile() {
             try {
                 const raw = sessionStorage.getItem(BOOKER_PROFILE_KEY)
@@ -3507,9 +3521,9 @@
 
             block.innerHTML = `
                 ${badges}
-                <div class="booking-name">${displayName}</div>
-                <div class="booking-time">${booking.start_time.substring(0, 5)} - ${booking.end_time.substring(0, 5)}</div>
-                ${canDelete ? '<button class="delete-booking-btn" onclick="deleteBooking(event, \'' + booking.id + '\')" title="Annuleren">×</button>' : ''}
+                <div class="booking-name">${escapeHtml(displayName)}</div>
+                <div class="booking-time">${escapeHtml(booking.start_time.substring(0, 5))} - ${escapeHtml(booking.end_time.substring(0, 5))}</div>
+                ${canDelete ? '<button class="delete-booking-btn" onclick="deleteBooking(event, \'' + escapeAttr(booking.id) + '\')" title="Annuleren">×</button>' : ''}
             `;
 
             block.addEventListener('click', (e) => {
@@ -3560,7 +3574,7 @@
                 let roomLabels = '';
                 if (multiRoom) {
                     roomLabels = `<div class="room-lane-labels">${visibleRooms.map(room =>
-                        `<div class="room-lane-label" title="${room.space_number}">${room.space_number}</div>`
+                        `<div class="room-lane-label" title="${escapeAttr(room.space_number)}">${escapeHtml(room.space_number)}</div>`
                     ).join('')}</div>`;
                 }
                 header.innerHTML = `
@@ -5029,12 +5043,13 @@
                 statusBadge = '<span class="status-badge past">Voltooid</span>';
             }
 
+            const safeBookingId = escapeAttr(booking.id);
             const icsBtn = status === 'upcoming'
-                ? `<button type="button" class="btn btn-secondary" onclick="downloadBookingIcsById('${booking.id}')">Agenda (.ics)</button>`
+                ? `<button type="button" class="btn btn-secondary" onclick="downloadBookingIcsById('${safeBookingId}')">Agenda (.ics)</button>`
                 : '';
             const manageBtns = canManage
-                ? `<button type="button" class="btn btn-secondary" onclick="openEditBookingModal('${booking.id}')">Wijzigen</button>
-                   <button type="button" class="btn btn-danger" onclick="confirmCancelBooking('${booking.id}')">Annuleren</button>`
+                ? `<button type="button" class="btn btn-secondary" onclick="openEditBookingModal('${safeBookingId}')">Wijzigen</button>
+                   <button type="button" class="btn btn-danger" onclick="confirmCancelBooking('${safeBookingId}')">Annuleren</button>`
                 : '';
             const actions = (icsBtn || manageBtns)
                 ? `<div class="booking-card-actions">${icsBtn}${manageBtns}</div>`
@@ -5047,19 +5062,19 @@
             return `
                 <div class="${cardClasses}">
                     <div class="booking-date-badge ${isPast ? 'past-badge' : ''}">
-                        <div class="booking-date-day">${dayNum}</div>
-                        <div class="booking-date-month">${monthShort}</div>
+                        <div class="booking-date-day">${escapeHtml(dayNum)}</div>
+                        <div class="booking-date-month">${escapeHtml(monthShort)}</div>
                     </div>
                     <div class="booking-card-body">
-                        <div class="booking-card-title">${room?.space_number || 'Onbekende ruimte'}</div>
+                        <div class="booking-card-title">${escapeHtml(room?.space_number || 'Onbekende ruimte')}</div>
                         <div class="booking-card-meta">
                             <div class="booking-card-meta-item">
                                 <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                                ${booking.start_time.substring(0, 5)} – ${booking.end_time.substring(0, 5)}
+                                ${escapeHtml(booking.start_time.substring(0, 5))} – ${escapeHtml(booking.end_time.substring(0, 5))}
                             </div>
                             <div class="booking-card-meta-item">
                                 <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                                ${weekdayLong} ${dayNum} ${NL_MONTHS_FULL[date.getMonth()]} ${year}
+                                ${escapeHtml(weekdayLong)} ${escapeHtml(dayNum)} ${escapeHtml(NL_MONTHS_FULL[date.getMonth()])} ${escapeHtml(year)}
                             </div>
                         </div>
                     </div>
