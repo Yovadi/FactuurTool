@@ -11,6 +11,17 @@ import {
   subscribeDataRefresh,
   subscribeTenantsLeasesRealtime,
 } from '../utils/dataRefresh';
+import { pinIsSet, resolvePinWrite } from '../utils/pinCrypto';
+
+function BookingPinBadge({ value }: { value?: string | null }) {
+  if (!pinIsSet(value)) return <span className="text-gray-500">-</span>;
+  return (
+    <div className="inline-flex items-center gap-1 text-xs text-green-400 bg-green-900 bg-opacity-20 px-2 py-1 rounded border border-green-700">
+      <Key size={12} />
+      <span>Ingesteld</span>
+    </div>
+  );
+}
 
 type TenantWithLeases = Tenant & {
   leases?: Array<{
@@ -92,6 +103,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
     meeting_discount_percentage: 10,
     vat_rate: 21
   });
+  const [clearBookingPin, setClearBookingPin] = useState(false);
 
   useEffect(() => {
     loadAllData();
@@ -148,14 +160,23 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    const existingPin = editingTenant?.booking_pin_code || editingCustomer?.booking_pin_code || null;
+    const bookingPin = await resolvePinWrite('booker', formData.booking_pin_code, existingPin, clearBookingPin);
+
     if (activeTab === 'fulltime' || activeTab === 'inactive') {
+      const { booking_pin_code: _pinField, ...tenantRest } = formData;
+      const tenantPayload = {
+        ...tenantRest,
+        ...(bookingPin !== undefined ? { booking_pin_code: bookingPin } : {}),
+      };
+
       if (editingTenant) {
         const oldCompanyName = editingTenant.company_name;
         const newCompanyName = formData.company_name;
 
         const { data, error } = await supabase
           .from('tenants')
-          .update(formData)
+          .update(tenantPayload)
           .eq('id', editingTenant.id)
           .select(`
             *,
@@ -187,7 +208,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
       } else {
         const { data, error } = await supabase
           .from('tenants')
-          .insert([formData])
+          .insert([{ ...tenantPayload, booking_pin_code: bookingPin ?? null }])
           .select(`
             *,
             leases(
@@ -227,10 +248,10 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
         postal_code: formData.postal_code,
         city: formData.city,
         country: formData.country,
-        booking_pin_code: formData.booking_pin_code,
         lease_discount_percentage: formData.lease_discount_percentage,
         meeting_discount_percentage: formData.meeting_discount_percentage,
-        vat_rate: formData.vat_rate
+        vat_rate: formData.vat_rate,
+        ...(bookingPin !== undefined ? { booking_pin_code: bookingPin } : {}),
       };
 
       if (editingCustomer) {
@@ -265,7 +286,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
       } else {
         const { data, error } = await supabase
           .from('external_customers')
-          .insert([customerData])
+          .insert([{ ...customerData, booking_pin_code: bookingPin ?? null }])
           .select()
           .single();
 
@@ -298,6 +319,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
   const handleEdit = (tenant: Tenant) => {
     setEditingTenant(tenant);
     setEditingCustomer(null);
+    setClearBookingPin(false);
     setFormData({
       company_name: tenant.company_name,
       name: tenant.name,
@@ -307,7 +329,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
       postal_code: tenant.postal_code || '',
       city: tenant.city || '',
       country: tenant.country || 'Nederland',
-      booking_pin_code: tenant.booking_pin_code || '',
+      booking_pin_code: '',
       lease_discount_percentage: tenant.lease_discount_percentage || 0,
       meeting_discount_percentage: tenant.meeting_discount_percentage || 10,
       vat_rate: tenant.vat_rate ?? 21
@@ -318,6 +340,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
   const handleEditCustomer = (customer: ExternalCustomer) => {
     setEditingCustomer(customer);
     setEditingTenant(null);
+    setClearBookingPin(false);
     setFormData({
       company_name: customer.company_name,
       name: customer.contact_name,
@@ -327,7 +350,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
       postal_code: customer.postal_code,
       city: customer.city,
       country: customer.country,
-      booking_pin_code: customer.booking_pin_code || '',
+      booking_pin_code: '',
       lease_discount_percentage: customer.lease_discount_percentage || 0,
       meeting_discount_percentage: customer.meeting_discount_percentage || 0,
       vat_rate: customer.vat_rate ?? 21
@@ -366,6 +389,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
   };
 
   const resetForm = () => {
+    setClearBookingPin(false);
     setFormData({ company_name: '', name: '', email: '', phone: '', street: '', postal_code: '', city: '', country: 'Nederland', booking_pin_code: '', lease_discount_percentage: 0, meeting_discount_percentage: 10, vat_rate: 21 });
     setEditingTenant(null);
     setEditingCustomer(null);
@@ -541,16 +565,38 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
                 <label className="block text-sm font-medium text-gray-300 mb-1">
                   Booking Pincode (optioneel)
                 </label>
+                {pinIsSet(editingTenant?.booking_pin_code || editingCustomer?.booking_pin_code) && (
+                  <p className="text-xs text-green-400 mb-2">Er is al een booking-PIN ingesteld (niet zichtbaar). Deel nieuwe cijfers alleen buiten de app.</p>
+                )}
                 <input
-                  type="text"
+                  type="password"
+                  inputMode="numeric"
                   value={formData.booking_pin_code}
-                  onChange={(e) => setFormData({ ...formData, booking_pin_code: e.target.value.replace(/\D/g, '').slice(0, 8) })}
+                  onChange={(e) => {
+                    setClearBookingPin(false);
+                    setFormData({ ...formData, booking_pin_code: e.target.value.replace(/\D/g, '').slice(0, 8) });
+                  }}
                   className="w-full px-3 py-2 bg-dark-700 border border-dark-600 rounded-lg text-gray-100"
-                  placeholder="4 tot 8 cijfers voor zelfstandig boeken"
+                  placeholder={pinIsSet(editingTenant?.booking_pin_code || editingCustomer?.booking_pin_code) ? 'Nieuwe PIN of leeg laten' : '4 tot 8 cijfers voor zelfstandig boeken'}
                   maxLength={8}
+                  disabled={clearBookingPin}
                 />
+                {pinIsSet(editingTenant?.booking_pin_code || editingCustomer?.booking_pin_code) && (
+                  <label className="mt-2 flex items-center gap-2 text-xs text-gray-400">
+                    <input
+                      type="checkbox"
+                      checked={clearBookingPin}
+                      onChange={(e) => {
+                        setClearBookingPin(e.target.checked);
+                        if (e.target.checked) setFormData({ ...formData, booking_pin_code: '' });
+                      }}
+                      className="w-4 h-4 bg-dark-800 border-dark-700 rounded"
+                    />
+                    Booking-PIN wissen
+                  </label>
+                )}
                 <p className="text-xs text-gray-400 mt-1">
-                  Geef deze pincode aan de huurder zodat ze zelfstandig vergaderruimtes kunnen boeken
+                  Nieuwe cijfers worden gehasht opgeslagen. Laat leeg om de huidige PIN te behouden.
                 </p>
               </div>
 
@@ -709,12 +755,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
                         ) : '-'}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        {tenant.booking_pin_code ? (
-                          <div className="inline-flex items-center gap-1 text-xs text-green-400 bg-green-900 bg-opacity-20 px-2 py-1 rounded border border-green-700">
-                            <Key size={12} />
-                            <span>{tenant.booking_pin_code}</span>
-                          </div>
-                        ) : '-'}
+                        <BookingPinBadge value={tenant.booking_pin_code} />
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span className="text-blue-400 font-bold text-sm">
@@ -849,14 +890,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
                         )}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        {customer.booking_pin_code ? (
-                          <div className="flex items-center justify-center gap-1">
-                            <Key size={16} className="text-gold-500" />
-                            <span className="text-gray-300 font-mono text-sm">{customer.booking_pin_code}</span>
-                          </div>
-                        ) : (
-                          <span className="text-gray-500">-</span>
-                        )}
+                        <BookingPinBadge value={customer.booking_pin_code} />
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span className="text-blue-400 font-bold text-sm">
@@ -1079,12 +1113,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
                       </div>
                     </td>
                     <td className="px-4 py-3 text-center">
-                      {customer.booking_pin_code ? (
-                        <div className="inline-flex items-center gap-1 text-xs text-green-400 bg-green-900 bg-opacity-20 px-2 py-1 rounded border border-green-700">
-                          <Key size={12} />
-                          <span>{customer.booking_pin_code}</span>
-                        </div>
-                      ) : '-'}
+                      <BookingPinBadge value={customer.booking_pin_code} />
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex gap-1 justify-end">

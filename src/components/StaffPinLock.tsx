@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { supabase, supabaseAnonKey, supabaseUrl } from '../lib/supabase';
 import { requestGate, roleFromAccessToken, staffLockDecision } from '../utils/accessGate';
+import { isPlaintextPin, pinIsSet } from '../utils/pinCrypto';
 
 const STORAGE_KEY = 'hal5-staff-unlocked';
 
-async function readStaffPin(): Promise<{ visible: boolean; pin: string | null }> {
+async function readStaffPin(): Promise<{ visible: boolean; pinSet: boolean; legacyPin: string | null }> {
   const { data, error } = await supabase
     .from('company_settings')
     .select('staff_pin_code')
@@ -13,8 +14,14 @@ async function readStaffPin(): Promise<{ visible: boolean; pin: string | null }>
     .limit(1)
     .maybeSingle();
   if (error) throw error;
-  if (!data) return { visible: false, pin: null };
-  return { visible: true, pin: (data.staff_pin_code || '').trim() || null };
+  if (!data) return { visible: false, pinSet: false, legacyPin: null };
+  const stored = (data.staff_pin_code || '').trim() || null;
+  return {
+    visible: true,
+    pinSet: pinIsSet(stored),
+    // Legacy client compare only when the DB still holds digits (pre-hash migration).
+    legacyPin: isPlaintextPin(stored) ? stored : null,
+  };
 }
 
 export function StaffPinLock({ children }: { children: React.ReactNode }) {
@@ -39,15 +46,15 @@ export function StaffPinLock({ children }: { children: React.ReactNode }) {
         return;
       }
       try {
-        const { visible, pin } = await readStaffPin();
+        const { visible, pinSet, legacyPin } = await readStaffPin();
         if (cancelled) return;
         const decision = staffLockDecision({
           hasStaffSession: false,
           settingsVisible: visible,
-          pin,
+          pin: pinSet ? (legacyPin || 'set') : null,
           remembered: sessionStorage.getItem(STORAGE_KEY) === '1',
         });
-        setRequiredPin(visible ? pin : 'server');
+        setRequiredPin(visible ? (legacyPin || (pinSet ? 'set' : null)) : 'server');
         setUnlocked(decision === 'open');
         setLoading(false);
       } catch {
@@ -121,13 +128,14 @@ export function StaffPinLock({ children }: { children: React.ReactNode }) {
               setInput('');
               return;
             }
-            if (gate.kind === 'legacy' && requiredPin && requiredPin !== 'server' && input === requiredPin) {
+            if (gate.kind === 'legacy' && requiredPin && isPlaintextPin(requiredPin) && input === requiredPin) {
               sessionStorage.setItem(STORAGE_KEY, '1');
               setUnlocked(true);
               setError('');
               return;
             }
-            if (gate.kind === 'legacy' && requiredPin === 'server') {
+            // Hashed PIN or closed settings: no client-side compare — show outage, not "wrong PIN".
+            if (gate.kind === 'legacy' && (requiredPin === 'server' || requiredPin === 'set')) {
               setPinCheckFailed(true);
               return;
             }

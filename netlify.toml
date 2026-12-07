@@ -1,7 +1,8 @@
 [build]
-publish = "public"
-command = "echo 'Publishing booking calendar only'"
+command = "node scripts/prepare-booking-public.mjs"
+publish = "booking-site"
 
+# Booking calendar only — staff/admin UI is Electron, not Netlify.
 [[redirects]]
 from = "/"
 to = "/booking.html"

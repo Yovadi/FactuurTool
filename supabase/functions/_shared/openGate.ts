@@ -1,5 +1,11 @@
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { bookerProfile, pinAttemptBlocked, type GateProfile } from "../../../src/utils/accessGate.ts";
+import {
+  clientAttemptKey,
+  clientIdFromHeaders,
+  hashPinForStorage,
+  pinsMatchStored,
+} from "../../../src/utils/pinCrypto.ts";
 
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -33,28 +39,27 @@ function signInClient(): SupabaseClient {
   return createClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-async function pinHash(scope: string, pin: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${scope}:${pin}`));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function failures(admin: SupabaseClient, hash: string): Promise<number> {
+async function failures(admin: SupabaseClient, clientKey: string): Promise<number> {
   const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
   const { count, error } = await admin
     .from("pin_attempts")
     .select("id", { count: "exact", head: true })
-    .eq("pin_hash", hash)
+    .eq("client_key", clientKey)
     .gte("created_at", since);
   if (error) return 0;
   return count || 0;
 }
 
-async function noteFailure(admin: SupabaseClient, hash: string) {
-  await admin.from("pin_attempts").insert({ pin_hash: hash });
+async function noteFailure(admin: SupabaseClient, clientKey: string) {
+  await admin.from("pin_attempts").insert({
+    client_key: clientKey,
+    // Legacy column kept non-null for older rows / schemas.
+    pin_hash: clientKey,
+  });
 }
 
-async function clearFailures(admin: SupabaseClient, hash: string) {
-  await admin.from("pin_attempts").delete().eq("pin_hash", hash);
+async function clearFailures(admin: SupabaseClient, clientKey: string) {
+  await admin.from("pin_attempts").delete().eq("client_key", clientKey);
 }
 
 async function findUserId(admin: SupabaseClient, email: string): Promise<string | null> {
@@ -153,26 +158,97 @@ async function ensureBookerSession(admin: SupabaseClient, customerId: string, cu
   return signIn(email, password);
 }
 
-export async function openStaffSession(pin: string): Promise<GateResult> {
+type BookerRow = {
+  id: string;
+  name?: string;
+  company_name?: string;
+  contact_name?: string;
+  meeting_discount_percentage?: number;
+  booking_pin_code?: string | null;
+};
+
+async function findBookerByPin(admin: SupabaseClient, pin: string): Promise<{ row: BookerRow; userType: "tenant" | "external"; match: "hash" | "plaintext" } | null> {
+  const hashed = await hashPinForStorage("booker", pin);
+
+  // Keep tenant-before-external order (legacy gate) across hash + plaintext rows,
+  // so a partly migrated shared PIN does not prefer an upgraded external over a tenant.
+  const { data: hashedTenants } = await admin
+    .from("tenants")
+    .select("id, name, company_name, meeting_discount_percentage, booking_pin_code")
+    .eq("booking_pin_code", hashed)
+    .limit(1);
+  if (hashedTenants?.[0]?.id) {
+    return { row: hashedTenants[0] as BookerRow, userType: "tenant", match: "hash" };
+  }
+
+  const { data: plainTenants } = await admin
+    .from("tenants")
+    .select("id, name, company_name, meeting_discount_percentage, booking_pin_code")
+    .eq("booking_pin_code", pin)
+    .neq("booking_pin_code", "")
+    .limit(1);
+  if (plainTenants?.[0]?.id) {
+    const match = await pinsMatchStored("booker", pin, plainTenants[0].booking_pin_code);
+    if (match === "plaintext") {
+      return { row: plainTenants[0] as BookerRow, userType: "tenant", match: "plaintext" };
+    }
+  }
+
+  const { data: hashedExternals } = await admin
+    .from("external_customers")
+    .select("id, company_name, contact_name, meeting_discount_percentage, booking_pin_code")
+    .eq("booking_pin_code", hashed)
+    .limit(1);
+  if (hashedExternals?.[0]?.id) {
+    return { row: hashedExternals[0] as BookerRow, userType: "external", match: "hash" };
+  }
+
+  const { data: plainExternals } = await admin
+    .from("external_customers")
+    .select("id, company_name, contact_name, meeting_discount_percentage, booking_pin_code")
+    .eq("booking_pin_code", pin)
+    .neq("booking_pin_code", "")
+    .limit(1);
+  if (plainExternals?.[0]?.id) {
+    const match = await pinsMatchStored("booker", pin, plainExternals[0].booking_pin_code);
+    if (match === "plaintext") {
+      return { row: plainExternals[0] as BookerRow, userType: "external", match: "plaintext" };
+    }
+  }
+
+  return null;
+}
+
+async function upgradeBookerPin(admin: SupabaseClient, userType: "tenant" | "external", id: string, pin: string) {
+  const hashed = await hashPinForStorage("booker", pin);
+  const table = userType === "tenant" ? "tenants" : "external_customers";
+  await admin.from(table).update({ booking_pin_code: hashed }).eq("id", id);
+}
+
+export async function openStaffSession(pin: string, req?: Request): Promise<GateResult> {
   const admin = adminClient();
+  const clientKey = clientAttemptKey("staff", req ? clientIdFromHeaders(req.headers) : "unknown");
   if (!/^\d{4,8}$/.test(pin)) return { status: 401, body: { error: "Onjuiste personeels-PIN" } };
-  const hash = await pinHash("staff", pin);
-  if (pinAttemptBlocked(await failures(admin, hash))) {
+  if (pinAttemptBlocked(await failures(admin, clientKey))) {
     return { status: 429, body: { error: "Te veel pogingen. Wacht een kwartier." } };
   }
   const { data: settings } = await admin
     .from("company_settings")
-    .select("staff_pin_code")
+    .select("id, staff_pin_code")
     .order("updated_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  const expected = String(settings?.staff_pin_code || "").trim();
-  if (!expected || expected !== pin) {
-    await noteFailure(admin, hash);
+  const match = await pinsMatchStored("staff", pin, settings?.staff_pin_code);
+  if (!match) {
+    await noteFailure(admin, clientKey);
     return { status: 401, body: { error: "Onjuiste personeels-PIN" } };
   }
+  if (match === "plaintext" && settings?.id) {
+    const hashed = await hashPinForStorage("staff", pin);
+    await admin.from("company_settings").update({ staff_pin_code: hashed }).eq("id", settings.id);
+  }
   const session = await ensureStaffSession(admin);
-  await clearFailures(admin, hash);
+  await clearFailures(admin, clientKey);
   await markReady(admin, "staff_gate_ready");
   return {
     status: 200,
@@ -180,44 +256,30 @@ export async function openStaffSession(pin: string): Promise<GateResult> {
   };
 }
 
-export async function openBookerSession(pin: string): Promise<GateResult> {
+export async function openBookerSession(pin: string, req?: Request): Promise<GateResult> {
   const admin = adminClient();
+  const clientKey = clientAttemptKey("booker", req ? clientIdFromHeaders(req.headers) : "unknown");
   if (!/^\d{4,8}$/.test(pin)) return { status: 401, body: { error: "Ongeldige pincode" } };
-  const hash = await pinHash("booker", pin);
-  if (pinAttemptBlocked(await failures(admin, hash))) {
+  if (pinAttemptBlocked(await failures(admin, clientKey))) {
     return { status: 429, body: { error: "Te veel pogingen. Wacht een kwartier." } };
   }
-  const { data: tenants } = await admin
-    .from("tenants")
-    .select("id, name, company_name, meeting_discount_percentage")
-    .eq("booking_pin_code", pin)
-    .neq("booking_pin_code", "")
-    .limit(1);
-  let userType: "tenant" | "external" = "tenant";
-  let row = tenants?.[0] as { id: string; name?: string; company_name?: string; meeting_discount_percentage?: number } | undefined;
-  if (!row) {
-    const { data: externals } = await admin
-      .from("external_customers")
-      .select("id, company_name, contact_name, meeting_discount_percentage")
-      .eq("booking_pin_code", pin)
-      .neq("booking_pin_code", "")
-      .limit(1);
-    row = externals?.[0] as typeof row;
-    userType = "external";
-  }
-  if (!row?.id) {
-    await noteFailure(admin, hash);
+  const found = await findBookerByPin(admin, pin);
+  if (!found) {
+    await noteFailure(admin, clientKey);
     return { status: 401, body: { error: "Ongeldige pincode" } };
   }
-  const session = await ensureBookerSession(admin, row.id, userType);
-  await clearFailures(admin, hash);
+  if (found.match === "plaintext") {
+    await upgradeBookerPin(admin, found.userType, found.row.id, pin);
+  }
+  const session = await ensureBookerSession(admin, found.row.id, found.userType);
+  await clearFailures(admin, clientKey);
   await markReady(admin, "booking_gate_ready");
   return {
     status: 200,
     body: {
       access_token: session.access_token,
       refresh_token: session.refresh_token,
-      profile: bookerProfile({ ...row, userType }),
+      profile: bookerProfile({ ...found.row, userType: found.userType }),
     },
   };
 }

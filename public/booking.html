@@ -2775,9 +2775,23 @@
     </div>
 
     <script>
-        // Initialize Supabase
-        const SUPABASE_URL = 'https://qlvndvpxhqmjljjpehkn.supabase.co';
-        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsdm5kdnB4aHFtamxqanBlaGtuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA5MjI1MzQsImV4cCI6MjA3NjQ5ODUzNH0.q1Kel_GCQqUx2J5Nd9WFOVz7okodFPcoAJkKL6YVkUk';
+        // Injected at Netlify deploy from VITE_SUPABASE_* env vars (see scripts/prepare-booking-public.mjs).
+        // Placeholders must never ship live; fail closed if missing.
+        const SUPABASE_URL = '__VITE_SUPABASE_URL__';
+        const SUPABASE_ANON_KEY = '__VITE_SUPABASE_ANON_KEY__';
+        const supabaseEnvReady =
+            SUPABASE_URL &&
+            SUPABASE_ANON_KEY &&
+            !SUPABASE_URL.includes('__VITE_SUPABASE_') &&
+            !SUPABASE_ANON_KEY.includes('__VITE_SUPABASE_');
+        if (!supabaseEnvReady) {
+            document.body.innerHTML =
+                '<main style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:1.5rem;color:#111;">' +
+                '<h1 style="font-size:1.25rem;margin:0 0 0.75rem;">Boekingspagina niet geconfigureerd</h1>' +
+                '<p style="margin:0;line-height:1.5;">Supabase omgevingsvariabelen ontbreken. Stel <code>VITE_SUPABASE_URL</code> en <code>VITE_SUPABASE_ANON_KEY</code> in bij Netlify en deploy opnieuw.</p>' +
+                '</main>';
+            throw new Error('VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY missing for booking page');
+        }
         const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
             auth: { storage: window.sessionStorage, persistSession: true, autoRefreshToken: true }
         });
@@ -3007,6 +3021,48 @@
             if (!tenantId) return tenantColors[0];
             const hash = tenantId.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
             return tenantColors[hash % tenantColors.length];
+        }
+
+        // Neutral block for other bookers' occupancy (no tenant/customer id exposed).
+        const OCCUPIED_COLOR = { bg: '#64748B', border: '#94A3B8', text: '#F8FAFC' };
+
+        function occupancySlotKey(row) {
+            const spaceId = row.space_id || row.office_spaces?.id || '';
+            return [
+                spaceId,
+                row.booking_date,
+                normalizeTime(row.start_time),
+                normalizeTime(row.end_time)
+            ].join('|');
+        }
+
+        /** Merge own detailed rows with occupancy-only slots (no foreign keys / ids). */
+        function mergeWeekBookings(ownRows, occupancyRows) {
+            const own = ownRows || [];
+            const ownKeys = new Set(own.map(occupancySlotKey));
+            const others = (occupancyRows || [])
+                .filter((row) => !ownKeys.has(occupancySlotKey(row)))
+                .map((row) => ({
+                    space_id: row.space_id,
+                    booking_date: row.booking_date,
+                    start_time: row.start_time,
+                    end_time: row.end_time,
+                    status: row.status || 'confirmed',
+                    _occupancyOnly: true
+                }));
+            return own.concat(others);
+        }
+
+        async function fetchOccupancy(fromDate, toDate, { spaceId = null, excludeBookingId = null } = {}) {
+            const params = {
+                p_from: fromDate,
+                p_to: toDate
+            };
+            if (spaceId) params.p_space_id = spaceId;
+            if (excludeBookingId) params.p_exclude_booking_id = excludeBookingId;
+            const { data, error } = await sb.rpc('meeting_room_booking_occupancy', params);
+            if (error) throw error;
+            return data || [];
         }
 
         // Helper functions for time calculations
@@ -3403,34 +3459,60 @@
             const loadingEl = document.getElementById('loadingScreen');
             if (!silent && loadingEl) loadingEl.style.display = 'flex';
 
-            const weekStart = getWeekStart(currentDate);
-            const weekEnd = new Date(weekStart);
-            weekEnd.setDate(weekEnd.getDate() + 6);
+            try {
+                const weekStart = getWeekStart(currentDate);
+                const weekEnd = new Date(weekStart);
+                weekEnd.setDate(weekEnd.getDate() + 6);
 
-            const firstDay = new Date(baseMonth.getFullYear(), baseMonth.getMonth(), 1);
-            const lastDay = new Date(baseMonth.getFullYear(), baseMonth.getMonth() + 3, 0);
+                const firstDay = new Date(baseMonth.getFullYear(), baseMonth.getMonth(), 1);
+                const lastDay = new Date(baseMonth.getFullYear(), baseMonth.getMonth() + 3, 0);
 
-            const [bookingsRes, spacesRes, allBookingsRes] = await Promise.all([
-                sb.from('meeting_room_bookings').select(`
-                    id, booking_date, start_time, end_time, tenant_id, external_customer_id, status, space_id,
-                    office_spaces(id, space_number)
-                `).gte('booking_date', formatDate(weekStart)).lte('booking_date', formatDate(weekEnd)).neq('status', 'cancelled'),
-                sb.from('office_spaces').select('id, space_number, hourly_rate, half_day_rate, full_day_rate').eq('space_type', 'Meeting Room').order('space_number'),
-                sb.from('meeting_room_bookings').select('id, booking_date').gte('booking_date', formatDate(firstDay)).lte('booking_date', formatDate(lastDay)).neq('status', 'cancelled')
-            ]);
+                const weekFrom = formatDate(weekStart);
+                const weekTo = formatDate(weekEnd);
+                const monthFrom = formatDate(firstDay);
+                const monthTo = formatDate(lastDay);
 
-            meetingRooms = spacesRes.data || [];
-            weekBookings = bookingsRes.data || [];
-            allBookings = allBookingsRes.data || [];
+                let ownWeekQuery = sb.from('meeting_room_bookings').select(`
+                        id, booking_date, start_time, end_time, tenant_id, external_customer_id, status, space_id,
+                        office_spaces(id, space_number)
+                    `).gte('booking_date', weekFrom).lte('booking_date', weekTo).neq('status', 'cancelled');
+                ownWeekQuery = ownBookingFilter(ownWeekQuery);
 
-            if (selectedRoomFilterId && !meetingRooms.some(r => r.id === selectedRoomFilterId)) {
-                selectedRoomFilterId = null;
+                const [ownWeekRes, spacesRes, occupancyWeek, occupancyMonth] = await Promise.all([
+                    ownWeekQuery,
+                    sb.from('office_spaces').select('id, space_number, hourly_rate, half_day_rate, full_day_rate').eq('space_type', 'Meeting Room').order('space_number'),
+                    fetchOccupancy(weekFrom, weekTo),
+                    fetchOccupancy(monthFrom, monthTo)
+                ]);
+
+                if (ownWeekRes.error) {
+                    console.error('Own bookings load failed:', ownWeekRes.error);
+                }
+                if (spacesRes.error) {
+                    console.error('Meeting rooms load failed:', spacesRes.error);
+                }
+
+                meetingRooms = spacesRes.data || [];
+                weekBookings = mergeWeekBookings(ownWeekRes.data || [], occupancyWeek);
+                // Mini-calendar only needs dates that have any occupancy (no booking ids).
+                allBookings = occupancyMonth.map((row) => ({ booking_date: row.booking_date }));
+
+                if (selectedRoomFilterId && !meetingRooms.some(r => r.id === selectedRoomFilterId)) {
+                    selectedRoomFilterId = null;
+                }
+                syncRoomFilterSelect();
+                renderCalendar();
+                renderMiniCalendars();
+            } catch (error) {
+                // Do not rethrow: callers often refresh after a successful mutate.
+                // A reload failure must not look like the booking itself failed.
+                console.error('Agenda load failed:', error);
+                if (!silent) {
+                    showToast('Agenda laden mislukt. Vernieuw de pagina of log opnieuw in.', 'error');
+                }
+            } finally {
+                if (!silent && loadingEl) loadingEl.style.display = 'none';
             }
-            syncRoomFilterSelect();
-            renderCalendar();
-            renderMiniCalendars();
-
-            if (!silent && loadingEl) loadingEl.style.display = 'none';
         }
 
         function getVisibleRooms() {
@@ -3478,12 +3560,14 @@
             const { startIdx } = getBookingSlotRange(booking);
             const bookingHeightSlots = getBookingHeight(booking);
             const height = bookingHeightSlots * CELL_HEIGHT - 2;
-            const colors = getTenantColor(booking.tenant_id || booking.external_customer_id);
 
-            const isOwnBooking = authenticatedUser && (
+            const isOwnBooking = !booking._occupancyOnly && authenticatedUser && (
                 (authenticatedUser.userType === 'tenant' && booking.tenant_id === authenticatedUser.id) ||
                 (authenticatedUser.userType === 'external' && booking.external_customer_id === authenticatedUser.id)
             );
+            const colors = isOwnBooking
+                ? getTenantColor(booking.tenant_id || booking.external_customer_id)
+                : OCCUPIED_COLOR;
             const ownName = authenticatedUser
                 ? (authenticatedUser.company_name || authenticatedUser.name || '')
                 : '';
@@ -3498,8 +3582,8 @@
             const block = document.createElement('div');
             let blockClass = 'booking-block';
             if (laneIndex != null && laneCount > 0) blockClass += ' room-lane-block';
-            if (isCompleted) blockClass += ' completed-booking';
-            else if (isPending) blockClass += ' pending-booking';
+            if (isOwnBooking && isCompleted) blockClass += ' completed-booking';
+            else if (isOwnBooking && isPending) blockClass += ' pending-booking';
             else if (isPastBooking) blockClass += ' past-booking';
             block.className = blockClass;
             block.style.top = `${startIdx * CELL_HEIGHT + 1}px`;
@@ -3513,16 +3597,17 @@
             block.style.borderLeftColor = colors.border;
             block.style.color = colors.text;
 
+            // Status / owner badges only for the caller's own rows (occupancy hides identity).
             let badges = '';
-            if (booking.external_customer_id) badges += '<div class="booking-badge">EXTERN</div>';
+            if (isOwnBooking && booking.external_customer_id) badges += '<div class="booking-badge">EXTERN</div>';
             if (isOwnBooking && !isConfirmed && !isPending) badges += '<div class="booking-badge own-booking">MIJN BOEKING</div>';
-            if (isPending) badges += '<div class="booking-badge pending-badge">IN AFWACHTING</div>';
-            if (isConfirmed && isOwnBooking) badges += '<div class="booking-badge confirmed-badge">BEVESTIGD</div>';
+            if (isOwnBooking && isPending) badges += '<div class="booking-badge pending-badge">IN AFWACHTING</div>';
+            if (isOwnBooking && isConfirmed) badges += '<div class="booking-badge confirmed-badge">BEVESTIGD</div>';
 
             block.innerHTML = `
                 ${badges}
                 <div class="booking-name">${escapeHtml(displayName)}</div>
-                <div class="booking-time">${escapeHtml(booking.start_time.substring(0, 5))} - ${escapeHtml(booking.end_time.substring(0, 5))}</div>
+                <div class="booking-time">${escapeHtml(String(booking.start_time).substring(0, 5))} - ${escapeHtml(String(booking.end_time).substring(0, 5))}</div>
                 ${canDelete ? '<button class="delete-booking-btn" onclick="deleteBooking(event, \'' + escapeAttr(booking.id) + '\')" title="Annuleren">×</button>' : ''}
             `;
 
@@ -4113,23 +4198,20 @@
         }
 
         async function hasRoomOverlap(spaceId, bookingDate, startTime, endTime, excludeId) {
-            let query = sb
-                .from('meeting_room_bookings')
-                .select('id, start_time, end_time, status')
-                .eq('space_id', spaceId)
-                .eq('booking_date', bookingDate)
-                .neq('status', 'cancelled');
-            if (excludeId) query = query.neq('id', excludeId);
-            const { data, error } = await query;
-            if (error) {
+            try {
+                const data = await fetchOccupancy(bookingDate, bookingDate, {
+                    spaceId,
+                    excludeBookingId: excludeId || null
+                });
+                const start = normalizeTime(startTime);
+                const end = normalizeTime(endTime);
+                return (data || []).some(b =>
+                    timesOverlap(start, end, normalizeTime(b.start_time), normalizeTime(b.end_time))
+                );
+            } catch (error) {
                 console.error('Overlap check failed:', error);
                 return false;
             }
-            const start = normalizeTime(startTime);
-            const end = normalizeTime(endTime);
-            return (data || []).some(b =>
-                timesOverlap(start, end, normalizeTime(b.start_time), normalizeTime(b.end_time))
-            );
         }
 
         function setBookingModalMode(isEdit) {
@@ -4784,101 +4866,39 @@
             document.getElementById('recurringSubmitBtn').textContent = 'Aanmaken...';
 
             try {
-                const { data: pattern, error: patternError } = await sb
-                    .from('recurring_booking_patterns')
-                    .insert({
-                        space_id: spaceId,
-                        tenant_id: authenticatedUser.id,
-                        start_time: startTime,
-                        end_time: endTime,
-                        recurrence_type: recurringType,
-                        recurrence_days: recurringType === 'weekly' ? selectedWeekdays : [],
-                        recurrence_date: recurringType === 'monthly' ? parseInt(monthDay) : null,
-                        start_date: startDate,
-                        end_date: endDate,
-                        notes: notes,
-                        is_active: true
-                    })
-                    .select()
-                    .single();
-
-                if (patternError) throw patternError;
-
-                await generateBookingsFromPattern(pattern);
-
-                showToast('Terugkerende boeking succesvol aangemaakt!', 'success');
+                // Series create goes through booking-mutate (server price + ownership); no client inserts.
+                const result = await callBookingMutate('create_recurring', {
+                    space_id: spaceId,
+                    start_time: startTime,
+                    end_time: endTime,
+                    start_date: startDate,
+                    end_date: endDate,
+                    notes: notes,
+                    recurrence_type: recurringType,
+                    recurrence_days: recurringType === 'weekly' ? selectedWeekdays : [],
+                    recurrence_date: recurringType === 'monthly' ? parseInt(monthDay, 10) : null
+                });
+                const count = result && result.created_count != null ? result.created_count : null;
+                showToast(
+                    count != null
+                        ? `Terugkerende boeking aangemaakt (${count} data)`
+                        : 'Terugkerende boeking succesvol aangemaakt!',
+                    'success'
+                );
                 closeRecurringModal();
                 await refreshAgendaViews();
             } catch (error) {
                 console.error('Error creating recurring booking:', error);
-                showToast('Er is een fout opgetreden: ' + error.message, 'error');
+                const overlap = error.status === 409 || /al bezet|al geboekt|overlap/i.test(error.message || '');
+                showToast(
+                    overlap
+                        ? 'Een of meer tijdsloten in deze reeks zijn al bezet'
+                        : ('Er is een fout opgetreden: ' + (error.message || 'onbekend')),
+                    'error'
+                );
             } finally {
                 document.getElementById('recurringSubmitBtn').disabled = false;
                 document.getElementById('recurringSubmitBtn').textContent = 'Aanmaken';
-            }
-        }
-
-        async function generateBookingsFromPattern(pattern) {
-            const bookings = [];
-            const startDate = new Date(pattern.start_date);
-            const endDate = pattern.end_date ? new Date(pattern.end_date) : new Date(startDate.getTime() + 365 * 24 * 60 * 60 * 1000);
-
-            const space = meetingRooms.find(s => s.id === pattern.space_id);
-            if (!space) return;
-
-            const [startHour, startMinute] = pattern.start_time.split(':').map(Number);
-            const [endHour, endMinute] = pattern.end_time.split(':').map(Number);
-            const totalMinutes = (endHour * 60 + endMinute) - (startHour * 60 + startMinute);
-            const quote = quoteMeetingPrice(space, totalMinutes);
-            if (!quote) throw new Error('Voor deze zaal is geen tarief ingesteld.');
-            const { rateType, appliedRate, totalHours, hourly, discountPercentage, discountAmount, finalAmount } = quote;
-
-            let currentDate = new Date(startDate);
-
-            while (currentDate <= endDate) {
-                let shouldBook = false;
-
-                if (pattern.recurrence_type === 'daily') {
-                    shouldBook = true;
-                } else if (pattern.recurrence_type === 'weekly') {
-                    const dayName = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][currentDate.getDay()];
-                    shouldBook = pattern.recurrence_days.includes(dayName);
-                } else if (pattern.recurrence_type === 'monthly') {
-                    shouldBook = currentDate.getDate() === pattern.recurrence_date;
-                }
-
-                if (shouldBook) {
-                    bookings.push({
-                        space_id: pattern.space_id,
-                        tenant_id: pattern.tenant_id,
-                        external_customer_id: null,
-                        booking_date: currentDate.toISOString().split('T')[0],
-                        start_time: pattern.start_time,
-                        end_time: pattern.end_time,
-                        hourly_rate: hourly,
-                        total_hours: totalHours,
-                        total_amount: finalAmount,
-                        discount_percentage: discountPercentage,
-                        discount_amount: discountAmount,
-                        rate_type: rateType,
-                        applied_rate: appliedRate,
-                        status: 'pending',
-                        notes: pattern.notes || '',
-                        recurring_pattern_id: pattern.id,
-                        is_exception: false,
-                        booking_type: 'tenant'
-                    });
-                }
-
-                currentDate.setDate(currentDate.getDate() + 1);
-            }
-
-            if (bookings.length > 0) {
-                const { error } = await sb
-                    .from('meeting_room_bookings')
-                    .insert(bookings);
-
-                if (error) throw error;
             }
         }
 

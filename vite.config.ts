@@ -8,6 +8,7 @@ export default defineConfig({
     exclude: ['lucide-react'],
   },
   base: './',
+  // Assets only for Electron/Vite dist — booking HTML lives in public/ for Netlify.
   publicDir: 'public-clean',
   build: {
     outDir: 'dist',
