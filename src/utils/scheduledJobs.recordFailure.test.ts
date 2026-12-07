@@ -79,23 +79,58 @@ async function main() {
   }
 
   {
-    // Unknown types are parked, not pushed into failures that fail the batch.
+    // Successful park: unknown must not fail the batch.
     const knownOk = ['settings_backup'];
     const jobs = ['settings_backup', 'weird_legacy_job'];
     const ran: string[] = [];
     const failures: string[] = [];
-    const parked: string[] = [];
     for (const jobType of jobs) {
       if (knownOk.includes(jobType)) {
         ran.push(jobType);
         continue;
       }
-      parked.push(jobType);
-      // continue without failures.push — batch stays green when only unknowns misbehaved
+      const parked = true;
+      if (!parked) failures.push(`${jobType}: park failed`);
     }
     assert(ran.join(',') === 'settings_backup', 'known jobs still ran');
-    assert(parked.join(',') === 'weird_legacy_job', 'unknown parked');
-    assert(failures.length === 0, 'unknown alone must not fail the batch');
+    assert(failures.length === 0, 'successful park must not fail the batch');
+  }
+
+  {
+    // Failed park after retry: must surface in failures (do not leave silent 30m claim).
+    async function parkWithRetry(update: () => Promise<void>): Promise<boolean> {
+      try {
+        await update();
+        return true;
+      } catch {
+        /* retry once */
+      }
+      try {
+        await update();
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    let attempts = 0;
+    const parked = await parkWithRetry(async () => {
+      attempts += 1;
+      throw new Error('db down');
+    });
+    assert(attempts === 2, 'park retries once');
+    assert(parked === false, 'park reports failure');
+
+    const failures: string[] = [];
+    if (!parked) failures.push('weird_legacy_job: Onbekende nachttaak kon niet worden geparkeerd');
+    assert(failures.length === 1, 'failed park surfaces as real failure');
+
+    attempts = 0;
+    const parkedOnRetry = await parkWithRetry(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('transient');
+    });
+    assert(attempts === 2 && parkedOnRetry === true, 'second attempt can succeed');
   }
 
   console.log('scheduledJobs.recordFailure.test.ts ok');

@@ -60,9 +60,13 @@ export const checkAndRunScheduledJobs = async (options?: { skip?: Set<string>; s
         await runSettingsBackup(job);
       } else {
         // Unknown type: record + park far ahead so the 30m claim lease does not re-fire every half hour.
-        // Do not fail the whole batch when known jobs succeeded.
-        await parkUnknownScheduledJob(job);
-        console.error('Onbekende nachttaak geparkeerd', job.job_type);
+        // Successful park must not fail the batch; a failed park must surface (claim would otherwise stick).
+        const parked = await parkUnknownScheduledJob(job);
+        if (!parked) {
+          failures.push(`${job.job_type}: Onbekende nachttaak kon niet worden geparkeerd`);
+        } else {
+          console.error('Onbekende nachttaak geparkeerd', job.job_type);
+        }
         continue;
       }
       ran.push(job.job_type);
@@ -149,22 +153,44 @@ async function recordJobFailure(job: ScheduledJob, message: string): Promise<voi
   }
 }
 
-/** Record unknown-type error and park next_run_at so the claim lease cannot loop. */
-async function parkUnknownScheduledJob(job: ScheduledJob): Promise<void> {
+/**
+ * Record unknown-type error and park next_run_at so the claim lease cannot loop.
+ * Retries once. Returns false if both writes fail — caller must treat as a real failure.
+ */
+async function parkUnknownScheduledJob(job: ScheduledJob): Promise<boolean> {
   const message = `Onbekende nachttaak: ${job.job_type}`;
+  const fields = {
+    last_run_at: new Date().toISOString(),
+    next_run_at: unknownJobParkNextRunAt(),
+    last_run_status: 'error' as const,
+    last_error: message.slice(0, 500),
+  };
+
+  try {
+    await updateScheduledJobRow(job.id, fields);
+    return true;
+  } catch (firstError) {
+    console.error(
+      'Onbekende nachttaak park mislukt, retry',
+      job.job_type,
+      firstError instanceof Error ? firstError.message : firstError,
+    );
+  }
+
   try {
     await updateScheduledJobRow(job.id, {
+      ...fields,
       last_run_at: new Date().toISOString(),
       next_run_at: unknownJobParkNextRunAt(),
-      last_run_status: 'error',
-      last_error: message.slice(0, 500),
     });
-  } catch (recordError) {
+    return true;
+  } catch (secondError) {
     console.error(
       'Onbekende nachttaak kon niet worden geparkeerd',
       job.job_type,
-      recordError instanceof Error ? recordError.message : recordError,
+      secondError instanceof Error ? secondError.message : secondError,
     );
+    return false;
   }
 }
 
