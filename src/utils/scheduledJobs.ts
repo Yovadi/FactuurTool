@@ -6,8 +6,10 @@ import { getCurrentDate, getCurrentDateString } from './dateHelpers';
 import { buildLeaseRentDraft } from './leaseRentDraft';
 import { effectiveIndexationSpace, pendingIndexation } from './rentIndexation';
 import { buildMeetingInvoiceDraft, groupMeetingBookings, previousAmsterdamMonth } from './meetingInvoiceDraft';
+import { UNKNOWN_JOB_PARK_DAYS, unknownJobParkNextRunAt } from './unknownJobPark';
 
 export { SERVER_SKIP_JOB_TYPES, runsOnServer } from './serverJobTypes';
+export { UNKNOWN_JOB_PARK_DAYS, unknownJobParkNextRunAt } from './unknownJobPark';
 
 export interface ScheduledJob {
   id: string;
@@ -43,7 +45,6 @@ export const checkAndRunScheduledJobs = async (options?: { skip?: Set<string>; s
     }
     if (options?.skip?.has(job.job_type)) continue;
     if (!(await claimScheduledJob(job))) continue;
-    ran.push(job.job_type);
     try {
       if (job.job_type === 'generate_monthly_invoices') {
         await generateMonthlyInvoices(job);
@@ -57,7 +58,18 @@ export const checkAndRunScheduledJobs = async (options?: { skip?: Set<string>; s
         await completePastBookings(job);
       } else if (job.job_type === 'settings_backup') {
         await runSettingsBackup(job);
+      } else {
+        // Unknown type: record + park far ahead so the 30m claim lease does not re-fire every half hour.
+        // Successful park must not fail the batch; a failed park must surface (claim would otherwise stick).
+        const parked = await parkUnknownScheduledJob(job);
+        if (!parked) {
+          failures.push(`${job.job_type}: Onbekende nachttaak kon niet worden geparkeerd`);
+        } else {
+          console.error('Onbekende nachttaak geparkeerd', job.job_type);
+        }
+        continue;
       }
+      ran.push(job.job_type);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Een nachttaak is mislukt.';
       failures.push(`${job.job_type}: ${message}`);
@@ -124,12 +136,62 @@ async function updateScheduledJobRow(
   }
 }
 
-async function recordJobFailure(job: ScheduledJob, message: string) {
-  await updateScheduledJobRow(job.id, {
+/** Best-effort failure status write — must not throw into the job loop. */
+async function recordJobFailure(job: ScheduledJob, message: string): Promise<void> {
+  try {
+    await updateScheduledJobRow(job.id, {
+      last_run_at: new Date().toISOString(),
+      last_run_status: 'error',
+      last_error: message.slice(0, 500),
+    });
+  } catch (recordError) {
+    console.error(
+      'Nachttaak-status kon niet worden opgeslagen',
+      job.job_type,
+      recordError instanceof Error ? recordError.message : recordError,
+    );
+  }
+}
+
+/**
+ * Record unknown-type error and park next_run_at so the claim lease cannot loop.
+ * Retries once. Returns false if both writes fail — caller must treat as a real failure.
+ */
+async function parkUnknownScheduledJob(job: ScheduledJob): Promise<boolean> {
+  const message = `Onbekende nachttaak: ${job.job_type}`;
+  const fields = {
     last_run_at: new Date().toISOString(),
-    last_run_status: 'error',
+    next_run_at: unknownJobParkNextRunAt(),
+    last_run_status: 'error' as const,
     last_error: message.slice(0, 500),
-  });
+  };
+
+  try {
+    await updateScheduledJobRow(job.id, fields);
+    return true;
+  } catch (firstError) {
+    console.error(
+      'Onbekende nachttaak park mislukt, retry',
+      job.job_type,
+      firstError instanceof Error ? firstError.message : firstError,
+    );
+  }
+
+  try {
+    await updateScheduledJobRow(job.id, {
+      ...fields,
+      last_run_at: new Date().toISOString(),
+      next_run_at: unknownJobParkNextRunAt(),
+    });
+    return true;
+  } catch (secondError) {
+    console.error(
+      'Onbekende nachttaak kon niet worden geparkeerd',
+      job.job_type,
+      secondError instanceof Error ? secondError.message : secondError,
+    );
+    return false;
+  }
 }
 
 async function advanceJobToNextMonth(job: ScheduledJob) {
