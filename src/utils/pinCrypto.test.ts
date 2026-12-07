@@ -21,7 +21,14 @@ assert.equal(clientAttemptKey('staff', '1.2.3.4'), 'staff:1.2.3.4');
 assert.equal(clientAttemptKey('booker', ''), 'booker:unknown');
 assert.equal(
   clientIdFromHeaders(new Headers({ 'x-forwarded-for': '9.9.9.9, 1.1.1.1' })),
-  '9.9.9.9',
+  '1.1.1.1',
+);
+assert.equal(
+  clientIdFromHeaders(new Headers({
+    'x-forwarded-for': 'spoofed',
+    'cf-connecting-ip': '8.8.8.8',
+  })),
+  '8.8.8.8',
 );
 assert.equal(clientIdFromHeaders(new Headers({ 'cf-connecting-ip': '8.8.8.8' })), '8.8.8.8');
 assert.equal(clientIdFromHeaders(new Headers()), 'unknown');

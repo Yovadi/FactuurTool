@@ -194,6 +194,7 @@ export function CompanySettings() {
       meter_cabinet_info: '',
       building_notes: '',
     });
+    setClearStaffPin(false);
     setShowForm(false);
   };
 

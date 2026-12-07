@@ -170,6 +170,8 @@ type BookerRow = {
 async function findBookerByPin(admin: SupabaseClient, pin: string): Promise<{ row: BookerRow; userType: "tenant" | "external"; match: "hash" | "plaintext" } | null> {
   const hashed = await hashPinForStorage("booker", pin);
 
+  // Keep tenant-before-external order (legacy gate) across hash + plaintext rows,
+  // so a partly migrated shared PIN does not prefer an upgraded external over a tenant.
   const { data: hashedTenants } = await admin
     .from("tenants")
     .select("id, name, company_name, meeting_discount_percentage, booking_pin_code")
@@ -179,16 +181,6 @@ async function findBookerByPin(admin: SupabaseClient, pin: string): Promise<{ ro
     return { row: hashedTenants[0] as BookerRow, userType: "tenant", match: "hash" };
   }
 
-  const { data: hashedExternals } = await admin
-    .from("external_customers")
-    .select("id, company_name, contact_name, meeting_discount_percentage, booking_pin_code")
-    .eq("booking_pin_code", hashed)
-    .limit(1);
-  if (hashedExternals?.[0]?.id) {
-    return { row: hashedExternals[0] as BookerRow, userType: "external", match: "hash" };
-  }
-
-  // Legacy plaintext rows: accept once, then upgrade to hash on success.
   const { data: plainTenants } = await admin
     .from("tenants")
     .select("id, name, company_name, meeting_discount_percentage, booking_pin_code")
@@ -200,6 +192,15 @@ async function findBookerByPin(admin: SupabaseClient, pin: string): Promise<{ ro
     if (match === "plaintext") {
       return { row: plainTenants[0] as BookerRow, userType: "tenant", match: "plaintext" };
     }
+  }
+
+  const { data: hashedExternals } = await admin
+    .from("external_customers")
+    .select("id, company_name, contact_name, meeting_discount_percentage, booking_pin_code")
+    .eq("booking_pin_code", hashed)
+    .limit(1);
+  if (hashedExternals?.[0]?.id) {
+    return { row: hashedExternals[0] as BookerRow, userType: "external", match: "hash" };
   }
 
   const { data: plainExternals } = await admin

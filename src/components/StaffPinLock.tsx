@@ -134,7 +134,8 @@ export function StaffPinLock({ children }: { children: React.ReactNode }) {
               setError('');
               return;
             }
-            if (gate.kind === 'legacy' && requiredPin === 'server') {
+            // Hashed PIN or closed settings: no client-side compare — show outage, not "wrong PIN".
+            if (gate.kind === 'legacy' && (requiredPin === 'server' || requiredPin === 'set')) {
               setPinCheckFailed(true);
               return;
             }

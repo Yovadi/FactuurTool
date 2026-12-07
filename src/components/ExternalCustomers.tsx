@@ -227,6 +227,7 @@ export function ExternalCustomers() {
           onClick={() => {
             setShowForm(true);
             setEditingCustomer(null);
+            setClearBookingPin(false);
             setFormData({
               company_name: '',
               contact_name: '',
@@ -402,6 +403,7 @@ export function ExternalCustomers() {
                 onClick={() => {
                   setShowForm(false);
                   setEditingCustomer(null);
+                  setClearBookingPin(false);
                 }}
                 className="px-6 py-2 border border-dark-600 rounded-lg text-gray-300 hover:bg-dark-700 transition-colors"
               >

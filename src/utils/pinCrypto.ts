@@ -78,10 +78,21 @@ export function clientAttemptKey(scope: 'staff' | 'booker', clientId: string): s
   return `${scope}:${id}`;
 }
 
+/**
+ * Prefer platform-set client IPs. Do not trust the first X-Forwarded-For hop
+ * (clients can spoof it). Use CF / X-Real-IP first; otherwise the last XFF hop
+ * that the edge/proxy appended.
+ */
 export function clientIdFromHeaders(headers: Headers): string {
-  const forwarded = headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  if (forwarded) return forwarded;
-  return headers.get('cf-connecting-ip')?.trim()
-    || headers.get('x-real-ip')?.trim()
-    || 'unknown';
+  const platform = headers.get('cf-connecting-ip')?.trim()
+    || headers.get('true-client-ip')?.trim()
+    || headers.get('x-real-ip')?.trim();
+  if (platform) return platform;
+
+  const hops = (headers.get('x-forwarded-for') || '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (hops.length > 0) return hops[hops.length - 1];
+  return 'unknown';
 }
