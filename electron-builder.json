@@ -7,7 +7,9 @@
   "files": [
     "dist/**/*",
     "electron/**/*",
-    "public/**/*"
+    "public/Logo.png",
+    "public/image.png",
+    "public/hal5-logo.png"
   ],
   "win": {
     "icon": "build/icon.png",

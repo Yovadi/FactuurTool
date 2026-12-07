@@ -158,3 +158,7 @@ assert.match(bookingPage, /status === 401 && !clearOnFail\) return/);
 assert.match(bookingPage, /functions\/v1\/booker-session/);
 assert.match(bookingPage, /Bezet/);
 assert.equal(bookingPage.includes('tenants(name, company_name)'), false);
+assert.match(bookingPage, /__VITE_SUPABASE_URL__/);
+assert.match(bookingPage, /__VITE_SUPABASE_ANON_KEY__/);
+assert.equal(bookingPage.includes('eyJhbGci'), false, 'booking.html must not embed a JWT');
+assert.equal(bookingPage.includes('qlvndvpxhqmjljjpehkn'), false, 'booking.html must not hardcode the project ref');
