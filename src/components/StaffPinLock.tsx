@@ -121,17 +121,12 @@ export function StaffPinLock({ children }: { children: React.ReactNode }) {
               setInput('');
               return;
             }
-            if (gate.kind === 'legacy' && requiredPin && requiredPin !== 'server' && input === requiredPin) {
-              sessionStorage.setItem(STORAGE_KEY, '1');
-              setUnlocked(true);
-              setError('');
-              return;
-            }
-            if (gate.kind === 'legacy' && requiredPin === 'server') {
+            // Local PIN unlock without a staff JWT can no longer call protected Edge proxies.
+            if (gate.kind === 'legacy') {
               setPinCheckFailed(true);
               return;
             }
-            setError(gate.kind === 'legacy' ? 'Onjuiste personeels-PIN' : 'De PIN kon niet worden gecontroleerd. Probeer het opnieuw.');
+            setError('De PIN kon niet worden gecontroleerd. Probeer het opnieuw.');
             setInput('');
           }}
           className="w-full max-w-sm bg-dark-900 border border-dark-700 rounded-2xl p-6 space-y-4"

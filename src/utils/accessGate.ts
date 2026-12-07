@@ -145,7 +145,8 @@ export function staffLockDecision(input: {
 }): 'open' | 'ask' {
   if (input.hasStaffSession) return 'open';
   if (!input.settingsVisible) return 'ask';
-  if (!input.pin || input.remembered) return 'open';
+  // Remembered unlock alone is not enough once Edge proxies require a staff JWT.
+  if (!input.pin) return 'open';
   return 'ask';
 }
 

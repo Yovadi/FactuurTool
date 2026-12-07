@@ -395,26 +395,26 @@ export function Integrations() {
     setTestOnedriveResult(null);
 
     try {
-      // Graph credentials + OneDrive path must be persisted before the Edge proxy can load them.
-      const { error: graphSaveError } = await supabase
+      // Persist only credentials/paths OneDrive needs — do not touch Graph mail toggles/from fields.
+      const { data: saved, error: graphSaveError } = await supabase
         .from('company_settings')
         .update({
-          graph_enabled: graphEnabled,
           graph_tenant_id: graphTenantId,
           graph_client_id: graphClientId,
           graph_client_secret: graphClientSecret,
-          graph_from_email: graphFromEmail,
-          graph_from_name: graphFromName,
           onedrive_enabled: onedriveEnabled,
           onedrive_folder_path: onedriveFolderPath,
           onedrive_user_email: onedriveUserEmail,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', settings.id);
-      if (graphSaveError) {
+        .eq('id', settings.id)
+        .select()
+        .single();
+      if (graphSaveError || !saved) {
         setTestOnedriveResult({ success: false, message: 'Kon OneDrive-instellingen niet opslaan vóór de test.' });
         return;
       }
+      setSettings(saved);
 
       const response = await staffEdgeFetch('onedrive-upload', {
         action: 'test',
