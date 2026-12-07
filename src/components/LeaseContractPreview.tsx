@@ -7,7 +7,7 @@ import {
   type LeaseContractData,
 } from '../utils/leaseContractPdf';
 import { supabase, type CompanySettings } from '../lib/supabase';
-import { getLocalRootFolderPath } from '../utils/localSettings';
+import { getLocalRootFolderPath, withTrustedRootFolder } from '../utils/localSettings';
 import { staffEdgeFetch } from '../utils/staffEdge';
 
 interface LeaseContractPreviewProps {
@@ -74,8 +74,12 @@ export function LeaseContractPreview({
         return;
       }
 
-      const companySettings = settings as CompanySettings;
-      if (localPath) companySettings.root_folder_path = localPath;
+      const companySettings = withTrustedRootFolder(settings as CompanySettings, localPath);
+      if (!companySettings) {
+        setSaveMessage('Bedrijfsinstellingen niet gevonden');
+        setSaving(false);
+        return;
+      }
       const sanitizedName = tenantCompanyName.replace(/[<>:"/\\|?*]/g, '_').trim();
       const fileName = `Huurcontract_${sanitizedName}.pdf`;
       let savedLocal = false;

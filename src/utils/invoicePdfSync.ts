@@ -71,8 +71,13 @@ export async function syncInvoicePDFs(onProgress?: ProgressCallback): Promise<Sy
   console.log('[syncInvoicePDFs] Root path:', rootPath);
 
   const diskResult = await electronAPI.listInvoicesOnDisk(rootPath);
+  if (!diskResult?.success) {
+    console.error('[syncInvoicePDFs] Kon schijfmap niet lezen:', diskResult?.error || 'onbekend');
+    return null;
+  }
+
   const existingFiles = new Set<string>();
-  if (diskResult.success && diskResult.files) {
+  if (diskResult.files) {
     for (const f of diskResult.files as DiskFile[]) {
       existingFiles.add(f.fileName.toLowerCase());
     }
@@ -283,8 +288,13 @@ export async function syncLeaseContractPDFs(onProgress?: ProgressCallback): Prom
   }
 
   const diskResult = await electronAPI.listInvoicesOnDisk(rootPath);
+  if (!diskResult?.success) {
+    console.error('[syncLeaseContractPDFs] Kon schijfmap niet lezen:', diskResult?.error || 'onbekend');
+    return null;
+  }
+
   const existingFiles = new Set<string>();
-  if (diskResult.success && diskResult.files) {
+  if (diskResult.files) {
     for (const f of diskResult.files as DiskFile[]) {
       existingFiles.add(f.fileName.toLowerCase());
     }
@@ -399,8 +409,13 @@ export async function syncCreditNotePDFs(onProgress?: ProgressCallback): Promise
   if (!rootPath) return null;
 
   const diskResult = await electronAPI.listInvoicesOnDisk(rootPath);
+  if (!diskResult?.success) {
+    console.error('[syncCreditNotePDFs] Kon schijfmap niet lezen:', diskResult?.error || 'onbekend');
+    return null;
+  }
+
   const existingFiles = new Set<string>();
-  if (diskResult.success && diskResult.files) {
+  if (diskResult.files) {
     for (const f of diskResult.files as DiskFile[]) {
       existingFiles.add(f.fileName.toLowerCase());
     }

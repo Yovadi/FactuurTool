@@ -12,7 +12,7 @@ import { askConfirm } from '../utils/notify';
 import { logAudit } from '../utils/auditLog';
 import { downloadCsv } from '../utils/csvExport';
 import { buildUblInvoiceXml, downloadUblXml } from '../utils/ublInvoice';
-import { getLocalRootFolderPath } from '../utils/localSettings';
+import { getLocalRootFolderPath, withTrustedRootFolder } from '../utils/localSettings';
 import { syncInvoicePDFs, buildInvoiceFolderPath } from '../utils/invoicePdfSync';
 import { billableBeforeDiscount, billableUnitPrice, billedCatalogRent, billedLeaseMonthly, billedLeaseSpaceMonthly, monthlyLineFromTotal, summarizeMeetingInvoice } from '../utils/zeroVatPrice';
 import { isBorgfactuurNote, isLeaseEligibleForInvoiceMonth, resolveDepositInvoice, resolveLeaseInvoiceTarget, shiftYearMonth } from '../utils/leaseInvoiceEligibility';
@@ -504,10 +504,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
       `).in('status', ['confirmed', 'completed']).order('booking_date', { ascending: false }),
     ]);
 
-    if (companyData && localPath) {
-      companyData.root_folder_path = localPath;
-    }
-    setCompanySettings(companyData);
+    setCompanySettings(withTrustedRootFolder(companyData, localPath));
     setTenants(tenantsData || []);
     setExternalCustomers(externalCustomersData || []);
     setLeases(((leasesData as LeaseWithDetails[]) || []).slice().sort((a, b) => {
