@@ -92,19 +92,21 @@ export function effectiveIndexationSpace(
   const live = Number(officeSpace?.rate_per_sqm) || 0;
   const rate = live > 0 ? live : storedRate;
   const squareFootage = Number(officeSpace?.square_footage) || 0;
-  const monthly =
-    rate > 0 && squareFootage > 0
-      ? monthlyRentFromRate(officeSpace?.space_type || undefined, squareFootage, rate)
-      : storedMonthly || storedRate;
+  const hasSqmRate = rate > 0 && squareFootage > 0;
+  const monthly = hasSqmRate
+    ? monthlyRentFromRate(officeSpace?.space_type || undefined, squareFootage, rate)
+    : storedMonthly;
 
   return {
     id: leaseSpace.id,
     space_id: leaseSpace.space_id,
     monthly_rent: monthly,
-    price_per_sqm: rate > 0 ? rate : monthly,
+    // Keep price_per_sqm as €/m² only. Never copy a flat monthly fee into it —
+    // billedCatalogRent would then treat the fee as a square-metre rate.
+    price_per_sqm: hasSqmRate ? rate : 0,
     space_type: officeSpace?.space_type || null,
     square_footage: squareFootage,
-    recompute_from_rate: rate > 0 && squareFootage > 0,
+    recompute_from_rate: hasSqmRate,
     // Live room rate wins in billedCatalogRent — but never bump a shared room:
     // other leases on the same space would inherit the raise without their own Doorvoeren.
     sync_office_rate: live > 0 && !officeSpace?.is_shared,

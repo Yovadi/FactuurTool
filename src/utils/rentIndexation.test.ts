@@ -128,4 +128,32 @@ assert.equal(sharedRaised[0].lines[0].newRent, 210);
 assert.equal(sharedRaised[0].lines[0].newRate, 10.5);
 assert.equal(sharedRaised[0].lines[0].syncOfficeRate, false);
 
+// Flat monthly rent with no €/m²: must not write the fee into price_per_sqm.
+const flatLease = { id: 'ls-flat', space_id: 'os-flat', monthly_rent: 250, price_per_sqm: 0 };
+const flatOffice = {
+  space_type: 'kantoor',
+  square_footage: 24,
+  rate_per_sqm: null,
+  is_shared: false,
+};
+const flat = effectiveIndexationSpace(flatLease, flatOffice);
+assert.equal(flat.monthly_rent, 250);
+assert.equal(flat.price_per_sqm, 0);
+assert.equal(flat.recompute_from_rate, false);
+assert.equal(flat.sync_office_rate, false);
+const flatRaised = pendingIndexation(
+  [{ id: 'lease-flat', tenantName: 'Flat', spaces: [flat] }],
+  4,
+  '2026-01-01'
+);
+assert.equal(flatRaised[0].lines[0].oldRent, 250);
+assert.equal(flatRaised[0].lines[0].newRent, 260);
+assert.equal(flatRaised[0].lines[0].oldRate, 0);
+assert.equal(flatRaised[0].lines[0].newRate, 0);
+// After Doorvoeren, invoices must still bill the flat month — not 24 × 260.
+assert.equal(
+  billedCatalogRent(flatOffice, flatRaised[0].lines[0].newRate, flatRaised[0].lines[0].newRent, 21).monthly,
+  260
+);
+
 console.log('rentIndexation.test.ts ok');
