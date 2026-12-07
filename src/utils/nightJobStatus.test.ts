@@ -1,6 +1,7 @@
 import {
   formatNightJobDateTime,
   isNightJobEnabled,
+  isOverviewNightJob,
   nightJobLabel,
   STALE_GRACE_MS,
   summarizeNightJobs,
@@ -48,17 +49,57 @@ assert(failed.health === 'error', 'error status wins');
 assert(failed.headline === 'Laatste nachttaak mislukt', 'single failure headline');
 assert(failed.jobs[0].error === 'Database time-out', 'error text');
 
+assert(isOverviewNightJob('complete_past_bookings') === true, 'ops job counts on Overzicht');
+assert(isOverviewNightJob('settings_backup') === false, 'backup excluded from Overzicht signal');
+
 const multiFail = summarizeNightJobs([
   { ...base, last_run_status: 'error', last_error: 'A' },
   {
     ...base,
-    job_type: 'settings_backup',
+    job_type: 'generate_monthly_invoices',
     last_run_status: 'error',
     last_error: 'B',
   },
 ], now);
 assert(multiFail.health === 'error', 'multi failure');
 assert(multiFail.headline === 'Nachttaken mislukt', 'plural failure headline');
+
+const backupOnly = summarizeNightJobs([
+  { ...base, is_enabled: false },
+  {
+    ...base,
+    job_type: 'settings_backup',
+    is_enabled: true,
+    last_run_status: 'ok',
+  },
+], now);
+assert(backupOnly.health === 'idle', 'backup alone is not Nachttaken actief');
+assert(backupOnly.headline === 'Nachttaken uit', 'backup alone reads as night jobs off');
+assert(!backupOnly.detail.includes('1 actief'), 'backup alone must not say 1 actief');
+
+const backupFailOnly = summarizeNightJobs([
+  { ...base, is_enabled: false },
+  {
+    ...base,
+    job_type: 'settings_backup',
+    is_enabled: true,
+    last_run_status: 'error',
+    last_error: 'OneDrive weg',
+  },
+], now);
+assert(backupFailOnly.health === 'idle', 'backup failure does not drive Overzicht health');
+
+const realPlusBackup = summarizeNightJobs([
+  base,
+  {
+    ...base,
+    job_type: 'settings_backup',
+    is_enabled: true,
+    last_run_status: 'ok',
+  },
+], now);
+assert(realPlusBackup.health === 'ok', 'real job still OK with backup on');
+assert(realPlusBackup.detail.includes('1 actief'), 'active count excludes backup');
 
 const staleAt = new Date(now.getTime() - STALE_GRACE_MS - 60_000).toISOString();
 const stale = summarizeNightJobs([
