@@ -1,20 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { SmtpClient } from "npm:nodemailer@6.9.9";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
-};
-
-interface SmtpConfig {
-  host: string;
-  port: number;
-  user: string;
-  password: string;
-  from_name: string;
-  from_email: string;
-}
+import {
+  corsHeaders,
+  json,
+  loadIntegrationSettings,
+  requireStaff,
+  statusOf,
+} from "../_shared/staffAuth.ts";
 
 interface EmailAttachment {
   filename: string;
@@ -26,7 +17,6 @@ interface EmailAttachment {
 
 interface SendEmailPayload {
   action: "send" | "test";
-  smtp: SmtpConfig;
   to: string;
   subject?: string;
   html?: string;
@@ -40,39 +30,44 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const payload: SendEmailPayload = await req.json();
-    const { action, smtp, to } = payload;
+    await requireStaff(req);
 
-    if (!smtp?.host || !smtp?.user || !smtp?.password) {
-      return new Response(
-        JSON.stringify({ success: false, error: "SMTP configuratie onvolledig: host, user en password zijn verplicht" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    const payload: SendEmailPayload = await req.json();
+    const { action, to } = payload;
+    const settings = await loadIntegrationSettings();
+
+    if (!settings.smtp_host || !settings.smtp_user || !settings.smtp_password) {
+      return json(400, {
+        success: false,
+        error: "SMTP configuratie onvolledig: sla host, user en password op in Integraties en probeer opnieuw",
+      });
     }
 
     const nodemailer = await import("npm:nodemailer@6.9.9");
 
     const transporter = nodemailer.default.createTransport({
-      host: smtp.host,
-      port: smtp.port || 587,
-      secure: (smtp.port || 587) === 465,
+      host: settings.smtp_host,
+      port: settings.smtp_port || 587,
+      secure: (settings.smtp_port || 587) === 465,
       auth: {
-        user: smtp.user,
-        pass: smtp.password,
+        user: settings.smtp_user,
+        pass: settings.smtp_password,
       },
       tls: {
-        ciphers: "SSLv3",
-        rejectUnauthorized: false,
+        // Validate the SMTP server certificate against system CAs.
+        rejectUnauthorized: true,
       },
     });
 
-    const fromAddress = smtp.from_email || smtp.user;
-    const fromDisplay = smtp.from_name ? `"${smtp.from_name}" <${fromAddress}>` : fromAddress;
+    const fromAddress = settings.smtp_from_email || settings.smtp_user;
+    const fromDisplay = settings.smtp_from_name
+      ? `"${settings.smtp_from_name}" <${fromAddress}>`
+      : fromAddress;
 
     if (action === "test") {
       const info = await transporter.sendMail({
         from: fromDisplay,
-        to: to || smtp.user,
+        to: to || settings.smtp_user,
         subject: "HAL5 Factuurmanager - SMTP Test",
         html: `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
@@ -85,18 +80,15 @@ Deno.serve(async (req: Request) => {
         text: "SMTP verbinding succesvol. Deze test-e-mail bevestigt dat de SMTP koppeling correct is geconfigureerd.",
       });
 
-      return new Response(
-        JSON.stringify({ success: true, messageId: info.messageId }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json(200, { success: true, messageId: info.messageId });
     }
 
     if (action === "send") {
       if (!payload.subject) {
-        return new Response(
-          JSON.stringify({ success: false, error: "Onderwerp is verplicht voor het verzenden van e-mails" }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
+        return json(400, {
+          success: false,
+          error: "Onderwerp is verplicht voor het verzenden van e-mails",
+        });
       }
 
       const mailOptions: Record<string, unknown> = {
@@ -123,22 +115,15 @@ Deno.serve(async (req: Request) => {
       }
 
       const info = await transporter.sendMail(mailOptions);
-
-      return new Response(
-        JSON.stringify({ success: true, messageId: info.messageId }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json(200, { success: true, messageId: info.messageId });
     }
 
-    return new Response(
-      JSON.stringify({ success: false, error: "Onbekende actie. Gebruik 'send' of 'test'." }),
-      { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json(400, {
+      success: false,
+      error: "Onbekende actie. Gebruik 'send' of 'test'.",
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Onbekende fout";
-    return new Response(
-      JSON.stringify({ success: false, error: message }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json(statusOf(err), { success: false, error: message });
   }
 });

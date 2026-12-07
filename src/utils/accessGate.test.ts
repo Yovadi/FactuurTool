@@ -92,7 +92,7 @@ assert.equal(gateReady(true, true), true);
 assert.equal(staffLockDecision({ hasStaffSession: true, settingsVisible: false, pin: null, remembered: false }), 'open');
 assert.equal(staffLockDecision({ hasStaffSession: false, settingsVisible: false, pin: null, remembered: true }), 'ask');
 assert.equal(staffLockDecision({ hasStaffSession: false, settingsVisible: true, pin: null, remembered: false }), 'open');
-assert.equal(staffLockDecision({ hasStaffSession: false, settingsVisible: true, pin: '1234', remembered: true }), 'open');
+assert.equal(staffLockDecision({ hasStaffSession: false, settingsVisible: true, pin: '1234', remembered: true }), 'ask');
 assert.equal(staffLockDecision({ hasStaffSession: false, settingsVisible: true, pin: '1234', remembered: false }), 'ask');
 
 const own = ownBookingRow('tenant', customer);

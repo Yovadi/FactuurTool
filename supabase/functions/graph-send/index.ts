@@ -1,18 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
-};
-
-interface GraphConfig {
-  tenant_id: string;
-  client_id: string;
-  client_secret: string;
-  from_email: string;
-  from_name?: string;
-}
+import {
+  corsHeaders,
+  json,
+  loadIntegrationSettings,
+  requireStaff,
+  statusOf,
+} from "../_shared/staffAuth.ts";
 
 interface Attachment {
   filename: string;
@@ -24,7 +17,6 @@ interface Attachment {
 
 interface SendEmailPayload {
   action: "send" | "test";
-  graph: GraphConfig;
   to: string;
   subject?: string;
   html?: string;
@@ -65,7 +57,7 @@ async function sendMail(
   subject: string,
   html: string,
   text: string,
-  attachments?: Attachment[]
+  attachments?: Attachment[],
 ): Promise<void> {
   const mailBody: Record<string, unknown> = {
     message: {
@@ -114,7 +106,7 @@ async function sendMail(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(mailBody),
-    }
+    },
   );
 
   if (!response.ok) {
@@ -130,24 +122,37 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const payload: SendEmailPayload = await req.json();
-    const { action, graph } = payload;
+    await requireStaff(req);
 
-    if (!graph?.tenant_id || !graph?.client_id || !graph?.client_secret || !graph?.from_email) {
-      return new Response(
-        JSON.stringify({ success: false, error: "Graph API configuratie onvolledig: tenant_id, client_id, client_secret en from_email zijn verplicht" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    const payload: SendEmailPayload = await req.json();
+    const { action } = payload;
+    const settings = await loadIntegrationSettings();
+
+    if (
+      !settings.graph_tenant_id ||
+      !settings.graph_client_id ||
+      !settings.graph_client_secret ||
+      !settings.graph_from_email
+    ) {
+      return json(400, {
+        success: false,
+        error:
+          "Graph API configuratie onvolledig: sla tenant_id, client_id, client_secret en from_email op in Integraties en probeer opnieuw",
+      });
     }
 
-    const accessToken = await getAccessToken(graph.tenant_id, graph.client_id, graph.client_secret);
+    const accessToken = await getAccessToken(
+      settings.graph_tenant_id,
+      settings.graph_client_id,
+      settings.graph_client_secret,
+    );
 
     if (action === "test") {
       await sendMail(
         accessToken,
-        graph.from_email,
-        graph.from_name,
-        payload.to || graph.from_email,
+        settings.graph_from_email,
+        settings.graph_from_name || undefined,
+        payload.to || settings.graph_from_email,
         "HAL5 Factuurmanager - Microsoft Graph API Test",
         `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
           <h2 style="color: #1a1a2e;">Graph API Verbinding Succesvol</h2>
@@ -155,49 +160,40 @@ Deno.serve(async (req: Request) => {
           <hr style="border: 1px solid #eee; margin: 20px 0;" />
           <p style="color: #666; font-size: 12px;">Verzonden via HAL5 Factuurmanager</p>
         </div>`,
-        "Graph API verbinding succesvol. Deze test-e-mail bevestigt dat de koppeling correct is geconfigureerd."
+        "Graph API verbinding succesvol. Deze test-e-mail bevestigt dat de koppeling correct is geconfigureerd.",
       );
 
-      return new Response(
-        JSON.stringify({ success: true }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json(200, { success: true });
     }
 
     if (action === "send") {
       if (!payload.subject || !payload.to) {
-        return new Response(
-          JSON.stringify({ success: false, error: "Onderwerp en ontvanger zijn verplicht" }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
+        return json(400, {
+          success: false,
+          error: "Onderwerp en ontvanger zijn verplicht",
+        });
       }
 
       await sendMail(
         accessToken,
-        graph.from_email,
-        graph.from_name,
+        settings.graph_from_email,
+        settings.graph_from_name || undefined,
         payload.to,
         payload.subject,
         payload.html || "",
         payload.text || "",
-        payload.attachments
+        payload.attachments,
       );
 
-      return new Response(
-        JSON.stringify({ success: true }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json(200, { success: true });
     }
 
-    return new Response(
-      JSON.stringify({ success: false, error: "Onbekende actie. Gebruik 'send' of 'test'." }),
-      { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json(400, {
+      success: false,
+      error: "Onbekende actie. Gebruik 'send' of 'test'.",
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Onbekende fout";
-    return new Response(
-      JSON.stringify({ success: false, error: message }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json(statusOf(err), { success: false, error: message });
   }
 });

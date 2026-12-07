@@ -128,18 +128,13 @@ export function StaffPinLock({ children }: { children: React.ReactNode }) {
               setInput('');
               return;
             }
-            if (gate.kind === 'legacy' && requiredPin && isPlaintextPin(requiredPin) && input === requiredPin) {
-              sessionStorage.setItem(STORAGE_KEY, '1');
-              setUnlocked(true);
-              setError('');
-              return;
-            }
-            // Hashed PIN or closed settings: no client-side compare — show outage, not "wrong PIN".
-            if (gate.kind === 'legacy' && (requiredPin === 'server' || requiredPin === 'set')) {
+            // Local PIN unlock without a staff JWT can no longer call protected Edge proxies.
+            // Includes hashed PIN / closed settings (no client-side compare → outage, not "wrong PIN").
+            if (gate.kind === 'legacy') {
               setPinCheckFailed(true);
               return;
             }
-            setError(gate.kind === 'legacy' ? 'Onjuiste personeels-PIN' : 'De PIN kon niet worden gecontroleerd. Probeer het opnieuw.');
+            setError('De PIN kon niet worden gecontroleerd. Probeer het opnieuw.');
             setInput('');
           }}
           className="w-full max-w-sm bg-dark-900 border border-dark-700 rounded-2xl p-6 space-y-4"
