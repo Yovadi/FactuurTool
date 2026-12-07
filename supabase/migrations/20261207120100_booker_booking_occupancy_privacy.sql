@@ -16,7 +16,11 @@
   4. Deploy the booking page (Netlify public/booking.html) from the matching PR.
 
   Safe to re-run: uses DROP POLICY IF EXISTS / CREATE OR REPLACE.
+
+  Filename note: version is 20261207120100 (not 120000) to avoid colliding with
+  pin-hardening migration 20261207120000_pin_hardening_client_rate_limit.sql.
 */
+
 
 CREATE OR REPLACE FUNCTION public.meeting_room_booking_occupancy(
   p_from date,
