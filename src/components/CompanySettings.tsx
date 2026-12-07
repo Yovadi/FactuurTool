@@ -142,9 +142,9 @@ export function CompanySettings() {
       const saved = await setLocalRootFolderPath(newRootPath);
       if (!saved) {
         console.error('Invoices root was rejected; choose the folder via Bladeren');
-        return;
+      } else {
+        setLocalRootPath(newRootPath);
       }
-      setLocalRootPath(newRootPath);
     }
 
     setShowForm(false);

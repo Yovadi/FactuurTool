@@ -12,7 +12,9 @@ export async function getLocalRootFolderPath(): Promise<string | null> {
 
 export async function setLocalRootFolderPath(path: string): Promise<boolean> {
   const electronAPI = (window as any).electronAPI;
-  if (!electronAPI?.setLocalSetting) return false;
+  // Outside Electron there is no local jail to update; treat as a no-op success so
+  // browser/Netlify settings saves are not blocked by a missing desktop API.
+  if (!electronAPI?.setLocalSetting) return true;
 
   try {
     const result = await electronAPI.setLocalSetting('root_folder_path', path);

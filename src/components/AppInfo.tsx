@@ -83,9 +83,9 @@ export function AppInfo() {
         const saved = await setLocalRootFolderPath(localPath);
         if (!saved) {
           notify('Facturenmap kon niet worden opgeslagen. Kies de map opnieuw via Bladeren.', 'error');
-          return;
+        } else {
+          setLocalRootPath(localPath);
         }
-        setLocalRootPath(localPath);
       }
 
       if (settings) {

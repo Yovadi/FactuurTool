@@ -15,6 +15,23 @@ let isManualUpdateCheck = false;
 // Last directory chosen via the native folder dialog. Required to change the invoices root
 // after the first bootstrap so the renderer cannot point the jail at an arbitrary path.
 let lastSelectedFolderPath = null;
+let lastSelectedFolderAt = 0;
+const SELECTED_FOLDER_TTL_MS = 2 * 60 * 1000;
+
+function takeValidSelectedFolder(candidatePath) {
+  if (!lastSelectedFolderPath) return false;
+  if (Date.now() - lastSelectedFolderAt > SELECTED_FOLDER_TTL_MS) {
+    lastSelectedFolderPath = null;
+    lastSelectedFolderAt = 0;
+    return false;
+  }
+  if (normalizePathForCompare(candidatePath) !== normalizePathForCompare(lastSelectedFolderPath)) {
+    return false;
+  }
+  lastSelectedFolderPath = null;
+  lastSelectedFolderAt = 0;
+  return true;
+}
 
 function getConfiguredInvoicesRoot() {
   const settings = readLocalSettings();
@@ -295,11 +312,14 @@ ipcMain.handle('select-folder', async () => {
     });
 
     if (result.canceled) {
+      lastSelectedFolderPath = null;
+      lastSelectedFolderAt = 0;
       return { success: false, canceled: true };
     }
 
     const selected = path.resolve(result.filePaths[0]);
     lastSelectedFolderPath = selected;
+    lastSelectedFolderAt = Date.now();
     return { success: true, path: selected };
   } catch (error) {
     console.error('Error selecting folder:', error);
@@ -520,9 +540,8 @@ ipcMain.handle('set-local-setting', async (event, key, value) => {
       const isBootstrap = !prev;
       const matchesCurrent =
         !!prev && normalizePathForCompare(prev) === normalizePathForCompare(resolvedNext);
-      const matchesDialog =
-        !!lastSelectedFolderPath &&
-        normalizePathForCompare(resolvedNext) === normalizePathForCompare(lastSelectedFolderPath);
+      // Consumes a fresh dialog selection (TTL) so a stale Bladeren path cannot retarget later.
+      const matchesDialog = takeValidSelectedFolder(resolvedNext);
 
       // After the first bootstrap, only the native folder dialog (or a no-op set of the
       // current root) may change the jail root. That stops XSS from retargeting the jail
@@ -543,9 +562,6 @@ ipcMain.handle('set-local-setting', async (event, key, value) => {
       }
 
       settings.root_folder_path = resolvedNext;
-      if (matchesDialog) {
-        lastSelectedFolderPath = null;
-      }
     } else if (key === 'previous_root_folder_path') {
       // Only main-process root changes may update the move allowlist.
       return { success: false, error: 'Sleutel is niet schrijfbaar via IPC' };

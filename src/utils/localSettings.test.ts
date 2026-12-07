@@ -41,12 +41,16 @@ async function main() {
   const again = await getEffectiveRootFolderPath('D:\\Other');
   assert.equal(again, 'C:\\HAL5\\Facturen');
 
-  assert.equal(await setLocalRootFolderPath('D:\\Evil'), false);
-  assert.equal(await getLocalRootFolderPath(), 'C:\\HAL5\\Facturen');
+assert.equal(await setLocalRootFolderPath('D:\\Evil'), false);
+assert.equal(await getLocalRootFolderPath(), 'C:\\HAL5\\Facturen');
 
-  assert.equal(await setLocalRootFolderPath('C:\\HAL5\\Facturen'), true);
+assert.equal(await setLocalRootFolderPath('C:\\HAL5\\Facturen'), true);
 
-  console.log('localSettings.test.ts: ok');
+// Outside Electron, missing API must not block settings saves.
+(globalThis as any).window = {};
+assert.equal(await setLocalRootFolderPath('C:\\Anywhere'), true);
+
+console.log('localSettings.test.ts: ok');
 }
 
 main().catch((err) => {
