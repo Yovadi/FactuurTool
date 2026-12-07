@@ -20,6 +20,7 @@ import { partitionInvoiceLists } from '../utils/invoiceListPartition';
 import {
   OPENSTAAND_COLUMNS,
   formatOpenstaandAgeLabel,
+  openstaandBoardToday,
   openstaandOpenAmount,
   partitionOpenstaandBoard,
   sumInvoiceAmounts,
@@ -3699,7 +3700,11 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
               {onlyOpenInvoices && filterBar}
 
               {onlyOpenInvoices && (() => {
-                const todayIso = amsterdamCalendar().date;
+                // Same clock as Overzicht / getCurrentDateString (respects testdatum).
+                const todayIso = openstaandBoardToday(
+                  companySettings?.test_mode === true,
+                  companySettings?.test_date,
+                );
                 const boardInvoices = [...allDraftInvoices, ...allOpenInvoices];
                 const board = partitionOpenstaandBoard(boardInvoices, todayIso);
                 const columns = OPENSTAAND_COLUMNS.map((meta) => ({

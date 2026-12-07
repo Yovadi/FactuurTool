@@ -2,6 +2,7 @@ import {
   calendarDaysBetween,
   formatOpenstaandAgeLabel,
   openstaandAgeDays,
+  openstaandBoardToday,
   openstaandColumnForInvoice,
   openstaandColumnForStatus,
   partitionOpenstaandBoard,
@@ -20,6 +21,23 @@ const today = '2026-04-10';
   assert(openstaandColumnForStatus('draft') === 'draft', 'draft maps');
   assert(openstaandColumnForStatus('paid') === null, 'paid excluded');
   assert(openstaandColumnForStatus('credited') === null, 'credited excluded');
+}
+
+{
+  assert(openstaandBoardToday(true, '2026-04-10') === '2026-04-10', 'testdatum drives board today');
+  assert(
+    openstaandBoardToday(true, '2026-04-10T12:00:00') === '2026-04-10',
+    'testdatum trims to calendar day',
+  );
+  const boardToday = openstaandBoardToday(true, '2026-04-10');
+  assert(
+    openstaandColumnForInvoice({ status: 'sent', due_date: '2026-04-09' }, boardToday) === 'overdue',
+    'testdatum past-due sent is Te laat',
+  );
+  assert(
+    openstaandColumnForInvoice({ status: 'sent', due_date: '2026-04-11' }, boardToday) === 'sent',
+    'testdatum future-due stays Verstuurd',
+  );
 }
 
 {

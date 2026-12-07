@@ -1,6 +1,18 @@
 /** Partition Openstaand invoices into statusboard columns (Te laat · Verstuurd · Concept). */
 
+import { businessDate } from './businessClock';
 import { openInvoiceAmount } from './invoiceBalance';
+
+/**
+ * Calendar "today" for Openstaand Te laat / age labels.
+ * Matches Overzicht / getCurrentDateString: respects company testmodus.
+ */
+export function openstaandBoardToday(
+  testMode: boolean,
+  testDate: string | null | undefined,
+): string {
+  return businessDate(testMode, testDate);
+}
 
 export type OpenstaandBoardStatus = {
   status?: string | null;
