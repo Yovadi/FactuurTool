@@ -12,6 +12,9 @@ const {
 let mainWindow;
 let previewWindow = null;
 let isManualUpdateCheck = false;
+// Last directory chosen via the native folder dialog. Required to change the invoices root
+// after the first bootstrap so the renderer cannot point the jail at an arbitrary path.
+let lastSelectedFolderPath = null;
 
 function getConfiguredInvoicesRoot() {
   const settings = readLocalSettings();
@@ -295,7 +298,9 @@ ipcMain.handle('select-folder', async () => {
       return { success: false, canceled: true };
     }
 
-    return { success: true, path: result.filePaths[0] };
+    const selected = path.resolve(result.filePaths[0]);
+    lastSelectedFolderPath = selected;
+    return { success: true, path: selected };
   } catch (error) {
     console.error('Error selecting folder:', error);
     return { success: false, error: error.message };
@@ -506,15 +511,41 @@ ipcMain.handle('set-local-setting', async (event, key, value) => {
 
     if (key === 'root_folder_path') {
       const next = typeof value === 'string' ? value.trim() : '';
-      const prev = typeof settings.root_folder_path === 'string' ? settings.root_folder_path : '';
+      if (!next) {
+        return { success: false, error: 'Facturenmap wissen via IPC is niet toegestaan' };
+      }
+
+      const resolvedNext = path.resolve(next);
+      const prev = typeof settings.root_folder_path === 'string' ? settings.root_folder_path.trim() : '';
+      const isBootstrap = !prev;
+      const matchesCurrent =
+        !!prev && normalizePathForCompare(prev) === normalizePathForCompare(resolvedNext);
+      const matchesDialog =
+        !!lastSelectedFolderPath &&
+        normalizePathForCompare(resolvedNext) === normalizePathForCompare(lastSelectedFolderPath);
+
+      // After the first bootstrap, only the native folder dialog (or a no-op set of the
+      // current root) may change the jail root. That stops XSS from retargeting the jail
+      // or forging previous_root_folder_path for move-all-folders.
+      if (!isBootstrap && !matchesCurrent && !matchesDialog) {
+        return {
+          success: false,
+          error: 'Facturenmap mag alleen via de mapkiezer worden gewijzigd',
+        };
+      }
+
       if (
         prev &&
-        next &&
-        normalizePathForCompare(prev) !== normalizePathForCompare(next)
+        matchesDialog &&
+        normalizePathForCompare(prev) !== normalizePathForCompare(resolvedNext)
       ) {
         settings.previous_root_folder_path = path.resolve(prev);
       }
-      settings.root_folder_path = next ? path.resolve(next) : next;
+
+      settings.root_folder_path = resolvedNext;
+      if (matchesDialog) {
+        lastSelectedFolderPath = null;
+      }
     } else if (key === 'previous_root_folder_path') {
       // Only main-process root changes may update the move allowlist.
       return { success: false, error: 'Sleutel is niet schrijfbaar via IPC' };

@@ -110,11 +110,19 @@ export function CompanySettings() {
     if (oldRootPath && newRootPath && oldRootPath !== newRootPath && window.electronAPI?.moveAllFolders) {
       try {
         // Establish current root in local settings first so main can record previous_root,
-        // then switch to the new root and move only between those two trusted roots.
+        // then switch to the new root (must come from the folder dialog) and move.
         if (!localRootPath && oldRootPath) {
-          await setLocalRootFolderPath(oldRootPath);
+          const bootstrapped = await setLocalRootFolderPath(oldRootPath);
+          if (!bootstrapped) {
+            console.error('Could not bootstrap current invoices root before move');
+            return;
+          }
         }
-        await setLocalRootFolderPath(newRootPath);
+        const switched = await setLocalRootFolderPath(newRootPath);
+        if (!switched) {
+          console.error('New invoices root was rejected; choose the folder via Bladeren');
+          return;
+        }
         setLocalRootPath(newRootPath);
 
         const result = await window.electronAPI.moveAllFolders(oldRootPath, newRootPath);
@@ -131,7 +139,11 @@ export function CompanySettings() {
         console.error('Error moving folders:', moveErr);
       }
     } else if (newRootPath) {
-      await setLocalRootFolderPath(newRootPath);
+      const saved = await setLocalRootFolderPath(newRootPath);
+      if (!saved) {
+        console.error('Invoices root was rejected; choose the folder via Bladeren');
+        return;
+      }
       setLocalRootPath(newRootPath);
     }
 

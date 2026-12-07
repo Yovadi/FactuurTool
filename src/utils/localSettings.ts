@@ -10,16 +10,31 @@ export async function getLocalRootFolderPath(): Promise<string | null> {
   return null;
 }
 
-export async function setLocalRootFolderPath(path: string): Promise<void> {
+export async function setLocalRootFolderPath(path: string): Promise<boolean> {
   const electronAPI = (window as any).electronAPI;
-  if (!electronAPI?.setLocalSetting) return;
+  if (!electronAPI?.setLocalSetting) return false;
 
   try {
-    await electronAPI.setLocalSetting('root_folder_path', path);
-  } catch {}
+    const result = await electronAPI.setLocalSetting('root_folder_path', path);
+    return !!result?.success;
+  } catch {
+    return false;
+  }
 }
 
+/**
+ * Prefer the machine-local invoices root. If missing, one-time bootstrap from the
+ * legacy DB path so installs that only stored root_folder_path in company_settings
+ * keep working with the FS IPC jail.
+ */
 export async function getEffectiveRootFolderPath(dbPath?: string | null): Promise<string | null> {
   const localPath = await getLocalRootFolderPath();
-  return localPath || dbPath || null;
+  if (localPath) return localPath;
+
+  if (dbPath) {
+    const bootstrapped = await setLocalRootFolderPath(dbPath);
+    if (bootstrapped) return dbPath;
+  }
+
+  return dbPath || null;
 }
