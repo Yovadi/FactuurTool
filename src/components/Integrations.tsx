@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { supabase, type CompanySettings } from '../lib/supabase';
 import { Eye, EyeOff, CheckCircle2, XCircle, Loader2, Mail, Send, Cloud, Zap, HardDrive, FolderUp, Sparkles } from 'lucide-react';
+import { staffEdgeFetch } from '../utils/staffEdge';
 
 export function Integrations() {
   const [settings, setSettings] = useState<CompanySettings | null>(null);
@@ -147,121 +148,134 @@ export function Integrations() {
   };
 
   const handleTestSmtp = async () => {
-    if (!smtpHost || !smtpUser || !smtpPassword) return;
+    if (!settings || !smtpHost || !smtpUser || !smtpPassword) return;
     setTestSmtpLoading(true);
     setTestSmtpResult(null);
 
     try {
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://qlvndvpxhqmjljjpehkn.supabase.co';
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsdm5kdnB4aHFtamxqanBlaGtuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA5MjI1MzQsImV4cCI6MjA3NjQ5ODUzNH0.q1Kel_GCQqUx2J5Nd9WFOVz7okodFPcoAJkKL6YVkUk';
+      // Persist form values first so the Edge Function can load secrets server-side.
+      const { data: saved, error: saveError } = await supabase
+        .from('company_settings')
+        .update({
+          smtp_enabled: smtpEnabled,
+          smtp_host: smtpHost,
+          smtp_port: parseInt(smtpPort) || 587,
+          smtp_user: smtpUser,
+          smtp_password: smtpPassword,
+          smtp_from_name: smtpFromName,
+          smtp_from_email: smtpFromEmail,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', settings.id)
+        .select()
+        .single();
+      if (saveError || !saved) {
+        setTestSmtpResult({ success: false, message: 'Kon SMTP-instellingen niet opslaan vóór de test.' });
+        return;
+      }
+      setSettings(saved);
+      dispatchEmailChange(saved);
 
-      const response = await fetch(`${supabaseUrl}/functions/v1/smtp-send`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${supabaseAnonKey}`,
-        },
-        body: JSON.stringify({
-          action: 'test',
-          smtp: {
-            host: smtpHost,
-            port: parseInt(smtpPort) || 587,
-            user: smtpUser,
-            password: smtpPassword,
-            from_name: smtpFromName || smtpUser,
-            from_email: smtpFromEmail || smtpUser,
-          },
-          to: smtpFromEmail || smtpUser,
-        }),
+      const response = await staffEdgeFetch('smtp-send', {
+        action: 'test',
+        to: smtpFromEmail || smtpUser,
       });
-
       const result = await response.json();
 
       if (result.success) {
         setTestSmtpResult({ success: true, message: 'Verbinding succesvol! Test e-mail verzonden.' });
-        if (settings) {
-          await supabase
-            .from('company_settings')
-            .update({ smtp_connected: true, updated_at: new Date().toISOString() })
-            .eq('id', settings.id);
-          const updated = { ...settings, smtp_connected: true };
-          setSettings(updated);
-          dispatchEmailChange(updated);
+        const { data: connected } = await supabase
+          .from('company_settings')
+          .update({ smtp_connected: true, updated_at: new Date().toISOString() })
+          .eq('id', settings.id)
+          .select()
+          .single();
+        if (connected) {
+          setSettings(connected);
+          dispatchEmailChange(connected);
         }
       } else {
         setTestSmtpResult({ success: false, message: result.error || 'Verbinding mislukt. Controleer de SMTP instellingen.' });
-        if (settings) {
-          await supabase
-            .from('company_settings')
-            .update({ smtp_connected: false, updated_at: new Date().toISOString() })
-            .eq('id', settings.id);
-          const updated = { ...settings, smtp_connected: false };
-          setSettings(updated);
-          dispatchEmailChange(updated);
+        const { data: disconnected } = await supabase
+          .from('company_settings')
+          .update({ smtp_connected: false, updated_at: new Date().toISOString() })
+          .eq('id', settings.id)
+          .select()
+          .single();
+        if (disconnected) {
+          setSettings(disconnected);
+          dispatchEmailChange(disconnected);
         }
       }
-    } catch {
-      setTestSmtpResult({ success: false, message: 'Fout bij het testen van de SMTP verbinding' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Fout bij het testen van de SMTP verbinding';
+      setTestSmtpResult({ success: false, message });
     } finally {
       setTestSmtpLoading(false);
     }
   };
 
   const handleTestGraph = async () => {
-    if (!graphTenantId || !graphClientId || !graphClientSecret || !graphFromEmail) return;
+    if (!settings || !graphTenantId || !graphClientId || !graphClientSecret || !graphFromEmail) return;
     setTestGraphLoading(true);
     setTestGraphResult(null);
 
     try {
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://qlvndvpxhqmjljjpehkn.supabase.co';
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsdm5kdnB4aHFtamxqanBlaGtuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA5MjI1MzQsImV4cCI6MjA3NjQ5ODUzNH0.q1Kel_GCQqUx2J5Nd9WFOVz7okodFPcoAJkKL6YVkUk';
+      const { data: saved, error: saveError } = await supabase
+        .from('company_settings')
+        .update({
+          graph_enabled: graphEnabled,
+          graph_tenant_id: graphTenantId,
+          graph_client_id: graphClientId,
+          graph_client_secret: graphClientSecret,
+          graph_from_email: graphFromEmail,
+          graph_from_name: graphFromName,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', settings.id)
+        .select()
+        .single();
+      if (saveError || !saved) {
+        setTestGraphResult({ success: false, message: 'Kon Graph-instellingen niet opslaan vóór de test.' });
+        return;
+      }
+      setSettings(saved);
+      dispatchEmailChange(saved);
 
-      const response = await fetch(`${supabaseUrl}/functions/v1/graph-send`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${supabaseAnonKey}`,
-        },
-        body: JSON.stringify({
-          action: 'test',
-          graph: {
-            tenant_id: graphTenantId,
-            client_id: graphClientId,
-            client_secret: graphClientSecret,
-            from_email: graphFromEmail,
-            from_name: graphFromName,
-          },
-          to: graphFromEmail,
-        }),
+      const response = await staffEdgeFetch('graph-send', {
+        action: 'test',
+        to: graphFromEmail,
       });
-
       const result = await response.json();
 
       if (result.success) {
         setTestGraphResult({ success: true, message: 'Verbinding succesvol! Test e-mail verzonden.' });
-        if (settings) {
-          await supabase
-            .from('company_settings')
-            .update({ graph_connected: true, updated_at: new Date().toISOString() })
-            .eq('id', settings.id);
-          const updated = { ...settings, graph_connected: true };
-          setSettings(updated);
-          dispatchEmailChange(updated);
+        const { data: connected } = await supabase
+          .from('company_settings')
+          .update({ graph_connected: true, updated_at: new Date().toISOString() })
+          .eq('id', settings.id)
+          .select()
+          .single();
+        if (connected) {
+          setSettings(connected);
+          dispatchEmailChange(connected);
         }
       } else {
         setTestGraphResult({ success: false, message: result.error || 'Verbinding mislukt. Controleer de Graph API instellingen.' });
-        if (settings) {
-          await supabase
-            .from('company_settings')
-            .update({ graph_connected: false, updated_at: new Date().toISOString() })
-            .eq('id', settings.id);
-          const updated = { ...settings, graph_connected: false };
-          setSettings(updated);
-          dispatchEmailChange(updated);
+        const { data: disconnected } = await supabase
+          .from('company_settings')
+          .update({ graph_connected: false, updated_at: new Date().toISOString() })
+          .eq('id', settings.id)
+          .select()
+          .single();
+        if (disconnected) {
+          setSettings(disconnected);
+          dispatchEmailChange(disconnected);
         }
       }
-    } catch {
-      setTestGraphResult({ success: false, message: 'Fout bij het testen van de Graph API verbinding' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Fout bij het testen van de Graph API verbinding';
+      setTestGraphResult({ success: false, message });
     } finally {
       setTestGraphLoading(false);
     }
@@ -291,58 +305,64 @@ export function Integrations() {
   };
 
   const handleTestResend = async () => {
-    if (!resendApiKey || !resendFromEmail) return;
+    if (!settings || !resendApiKey || !resendFromEmail) return;
     setTestResendLoading(true);
     setTestResendResult(null);
 
     try {
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://qlvndvpxhqmjljjpehkn.supabase.co';
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsdm5kdnB4aHFtamxqanBlaGtuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA5MjI1MzQsImV4cCI6MjA3NjQ5ODUzNH0.q1Kel_GCQqUx2J5Nd9WFOVz7okodFPcoAJkKL6YVkUk';
+      const { data: saved, error: saveError } = await supabase
+        .from('company_settings')
+        .update({
+          resend_enabled: resendEnabled,
+          resend_api_key: resendApiKey,
+          resend_from_email: resendFromEmail,
+          resend_from_name: resendFromName,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', settings.id)
+        .select()
+        .single();
+      if (saveError || !saved) {
+        setTestResendResult({ success: false, message: 'Kon Resend-instellingen niet opslaan vóór de test.' });
+        return;
+      }
+      setSettings(saved);
+      dispatchEmailChange(saved);
 
-      const response = await fetch(`${supabaseUrl}/functions/v1/resend-send`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${supabaseAnonKey}`,
-        },
-        body: JSON.stringify({
-          action: 'test',
-          resend: {
-            api_key: resendApiKey,
-            from_email: resendFromEmail,
-            from_name: resendFromName,
-          },
-          to: resendFromEmail,
-        }),
+      const response = await staffEdgeFetch('resend-send', {
+        action: 'test',
+        to: resendFromEmail,
       });
-
       const result = await response.json();
 
       if (result.success) {
         setTestResendResult({ success: true, message: 'Verbinding succesvol! Test e-mail verzonden.' });
-        if (settings) {
-          await supabase
-            .from('company_settings')
-            .update({ resend_connected: true, updated_at: new Date().toISOString() })
-            .eq('id', settings.id);
-          const updated = { ...settings, resend_connected: true };
-          setSettings(updated);
-          dispatchEmailChange(updated);
+        const { data: connected } = await supabase
+          .from('company_settings')
+          .update({ resend_connected: true, updated_at: new Date().toISOString() })
+          .eq('id', settings.id)
+          .select()
+          .single();
+        if (connected) {
+          setSettings(connected);
+          dispatchEmailChange(connected);
         }
       } else {
         setTestResendResult({ success: false, message: result.error || 'Verbinding mislukt. Controleer de Resend instellingen.' });
-        if (settings) {
-          await supabase
-            .from('company_settings')
-            .update({ resend_connected: false, updated_at: new Date().toISOString() })
-            .eq('id', settings.id);
-          const updated = { ...settings, resend_connected: false };
-          setSettings(updated);
-          dispatchEmailChange(updated);
+        const { data: disconnected } = await supabase
+          .from('company_settings')
+          .update({ resend_connected: false, updated_at: new Date().toISOString() })
+          .eq('id', settings.id)
+          .select()
+          .single();
+        if (disconnected) {
+          setSettings(disconnected);
+          dispatchEmailChange(disconnected);
         }
       }
-    } catch {
-      setTestResendResult({ success: false, message: 'Fout bij het testen van de Resend verbinding' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Fout bij het testen van de Resend verbinding';
+      setTestResendResult({ success: false, message });
     } finally {
       setTestResendLoading(false);
     }
@@ -370,32 +390,37 @@ export function Integrations() {
   };
 
   const handleTestOnedrive = async () => {
-    if (!graphTenantId || !graphClientId || !graphClientSecret || !onedriveUserEmail) return;
+    if (!settings || !graphTenantId || !graphClientId || !graphClientSecret || !onedriveUserEmail) return;
     setTestOnedriveLoading(true);
     setTestOnedriveResult(null);
 
     try {
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+      // Graph credentials + OneDrive path must be persisted before the Edge proxy can load them.
+      const { error: graphSaveError } = await supabase
+        .from('company_settings')
+        .update({
+          graph_enabled: graphEnabled,
+          graph_tenant_id: graphTenantId,
+          graph_client_id: graphClientId,
+          graph_client_secret: graphClientSecret,
+          graph_from_email: graphFromEmail,
+          graph_from_name: graphFromName,
+          onedrive_enabled: onedriveEnabled,
+          onedrive_folder_path: onedriveFolderPath,
+          onedrive_user_email: onedriveUserEmail,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', settings.id);
+      if (graphSaveError) {
+        setTestOnedriveResult({ success: false, message: 'Kon OneDrive-instellingen niet opslaan vóór de test.' });
+        return;
+      }
 
-      const response = await fetch(`${supabaseUrl}/functions/v1/onedrive-upload`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${supabaseAnonKey}`,
-        },
-        body: JSON.stringify({
-          action: 'test',
-          graph: {
-            tenant_id: graphTenantId,
-            client_id: graphClientId,
-            client_secret: graphClientSecret,
-          },
-          user_email: onedriveUserEmail,
-          folder_path: onedriveFolderPath || 'Facturen',
-        }),
+      const response = await staffEdgeFetch('onedrive-upload', {
+        action: 'test',
+        user_email: onedriveUserEmail,
+        folder_path: onedriveFolderPath || 'Facturen',
       });
-
       const result = await response.json();
 
       if (result.success) {
@@ -403,8 +428,9 @@ export function Integrations() {
       } else {
         setTestOnedriveResult({ success: false, message: result.error || 'Verbinding mislukt.' });
       }
-    } catch {
-      setTestOnedriveResult({ success: false, message: 'Fout bij het testen van de OneDrive verbinding' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Fout bij het testen van de OneDrive verbinding';
+      setTestOnedriveResult({ success: false, message });
     } finally {
       setTestOnedriveLoading(false);
     }

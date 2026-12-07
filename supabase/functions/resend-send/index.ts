@@ -1,16 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
-};
-
-interface ResendConfig {
-  api_key: string;
-  from_email: string;
-  from_name?: string;
-}
+import {
+  corsHeaders,
+  json,
+  loadIntegrationSettings,
+  requireStaff,
+  statusOf,
+} from "../_shared/staffAuth.ts";
 
 interface EmailAttachment {
   filename: string;
@@ -22,7 +17,6 @@ interface EmailAttachment {
 
 interface SendEmailPayload {
   action: "send" | "test";
-  resend: ResendConfig;
   to: string;
   subject?: string;
   html?: string;
@@ -36,24 +30,27 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const payload: SendEmailPayload = await req.json();
-    const { action, resend, to } = payload;
+    await requireStaff(req);
 
-    if (!resend?.api_key || !resend?.from_email) {
-      return new Response(
-        JSON.stringify({ success: false, error: "Resend configuratie onvolledig: api_key en from_email zijn verplicht" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    const payload: SendEmailPayload = await req.json();
+    const { action, to } = payload;
+    const settings = await loadIntegrationSettings();
+
+    if (!settings.resend_api_key || !settings.resend_from_email) {
+      return json(400, {
+        success: false,
+        error: "Resend configuratie onvolledig: sla api_key en from_email op in Integraties en probeer opnieuw",
+      });
     }
 
-    const fromAddress = resend.from_name
-      ? `${resend.from_name} <${resend.from_email}>`
-      : resend.from_email;
+    const fromAddress = settings.resend_from_name
+      ? `${settings.resend_from_name} <${settings.resend_from_email}>`
+      : settings.resend_from_email;
 
     if (action === "test") {
       const body: Record<string, unknown> = {
         from: fromAddress,
-        to: [to || resend.from_email],
+        to: [to || settings.resend_from_email],
         subject: "HAL5 Factuurmanager - Resend Test",
         html: `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
@@ -68,7 +65,7 @@ Deno.serve(async (req: Request) => {
       const response = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
-          "Authorization": `Bearer ${resend.api_key}`,
+          Authorization: `Bearer ${settings.resend_api_key}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(body),
@@ -77,24 +74,21 @@ Deno.serve(async (req: Request) => {
       const result = await response.json();
 
       if (!response.ok) {
-        return new Response(
-          JSON.stringify({ success: false, error: result.message || result.name || "Resend API fout" }),
-          { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
+        return json(200, {
+          success: false,
+          error: result.message || result.name || "Resend API fout",
+        });
       }
 
-      return new Response(
-        JSON.stringify({ success: true, id: result.id }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json(200, { success: true, id: result.id });
     }
 
     if (action === "send") {
       if (!payload.subject) {
-        return new Response(
-          JSON.stringify({ success: false, error: "Onderwerp is verplicht voor het verzenden van e-mails" }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
+        return json(400, {
+          success: false,
+          error: "Onderwerp is verplicht voor het verzenden van e-mails",
+        });
       }
 
       const body: Record<string, unknown> = {
@@ -127,7 +121,7 @@ Deno.serve(async (req: Request) => {
       const response = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
-          "Authorization": `Bearer ${resend.api_key}`,
+          Authorization: `Bearer ${settings.resend_api_key}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(body),
@@ -136,27 +130,21 @@ Deno.serve(async (req: Request) => {
       const result = await response.json();
 
       if (!response.ok) {
-        return new Response(
-          JSON.stringify({ success: false, error: result.message || result.name || "Resend API fout" }),
-          { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
+        return json(200, {
+          success: false,
+          error: result.message || result.name || "Resend API fout",
+        });
       }
 
-      return new Response(
-        JSON.stringify({ success: true, id: result.id }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json(200, { success: true, id: result.id });
     }
 
-    return new Response(
-      JSON.stringify({ success: false, error: "Onbekende actie. Gebruik 'send' of 'test'." }),
-      { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json(400, {
+      success: false,
+      error: "Onbekende actie. Gebruik 'send' of 'test'.",
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Onbekende fout";
-    return new Response(
-      JSON.stringify({ success: false, error: message }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json(statusOf(err), { success: false, error: message });
   }
 });

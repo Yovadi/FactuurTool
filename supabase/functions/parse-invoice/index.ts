@@ -1,11 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers":
-    "Content-Type, Authorization, X-Client-Info, Apikey",
-};
+import {
+  corsHeaders,
+  json,
+  loadIntegrationSettings,
+  requireStaff,
+  statusOf,
+} from "../_shared/staffAuth.ts";
 
 interface ParsedInvoiceData {
   invoice_number: string;
@@ -113,18 +113,19 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const { file_base64, file_type, openai_api_key } = await req.json();
+    await requireStaff(req);
 
-    if (!file_base64 || !openai_api_key) {
-      return new Response(
-        JSON.stringify({
-          error: "file_base64 and openai_api_key are required",
-        }),
-        {
-          status: 400,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        }
-      );
+    const { file_base64, file_type } = await req.json();
+    if (!file_base64) {
+      return json(400, { error: "file_base64 is required" });
+    }
+
+    const settings = await loadIntegrationSettings();
+    const openaiApiKey = settings.openai_api_key;
+    if (!openaiApiKey) {
+      return json(400, {
+        error: "OpenAI API key ontbreekt. Sla deze op in Integraties en probeer opnieuw.",
+      });
     }
 
     const contentParts = buildContentParts(file_base64, file_type);
@@ -139,7 +140,7 @@ Deno.serve(async (req: Request) => {
       {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${openai_api_key}`,
+          Authorization: `Bearer ${openaiApiKey}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -148,21 +149,14 @@ Deno.serve(async (req: Request) => {
           max_tokens: 2000,
           temperature: 0.1,
         }),
-      }
+      },
     );
 
     if (!openaiResponse.ok) {
-      const errorData = await openaiResponse.text();
-      return new Response(
-        JSON.stringify({
-          error: `OpenAI API fout (${openaiResponse.status}): Controleer of uw API key geldig is en voldoende saldo heeft.`,
-          details: errorData,
-        }),
-        {
-          status: 502,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        }
-      );
+      return json(502, {
+        error:
+          `OpenAI API fout (${openaiResponse.status}): Controleer of de API key geldig is en voldoende saldo heeft.`,
+      });
     }
 
     const openaiData = await openaiResponse.json();
@@ -176,38 +170,20 @@ Deno.serve(async (req: Request) => {
       }
       parsed = JSON.parse(jsonMatch[0]);
     } catch {
-      return new Response(
-        JSON.stringify({
-          error: "Kon het AI-antwoord niet verwerken. Probeer het opnieuw.",
-          raw_response: content,
-        }),
-        {
-          status: 422,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        }
-      );
+      return json(422, {
+        error: "Kon het AI-antwoord niet verwerken. Probeer het opnieuw.",
+        raw_response: content,
+      });
     }
 
-    return new Response(
-      JSON.stringify({
-        success: true,
-        data: parsed,
-        confidence: 85,
-      }),
-      {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
-    );
+    return json(200, {
+      success: true,
+      data: parsed,
+      confidence: 85,
+    });
   } catch (error) {
-    return new Response(
-      JSON.stringify({
-        error: "Er is een interne fout opgetreden.",
-        details: error instanceof Error ? error.message : "Unknown error",
-      }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
-    );
+    return json(statusOf(error), {
+      error: error instanceof Error ? error.message : "Er is een interne fout opgetreden.",
+    });
   }
 });

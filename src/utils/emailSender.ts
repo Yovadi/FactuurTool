@@ -1,4 +1,5 @@
 import { supabase, type CompanySettings } from '../lib/supabase';
+import { staffEdgeFetch } from './staffEdge';
 
 export type EmailMethod = 'smtp' | 'graph' | 'resend' | 'outlook';
 
@@ -84,9 +85,6 @@ export async function sendEmail(
     return { success: false, error: 'Geen e-mail methode geconfigureerd' };
   }
 
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
   const logEntry = {
     to_email: params.to,
     to_name: params.toName || '',
@@ -109,11 +107,11 @@ export async function sendEmail(
     let result: { success: boolean; error?: string };
 
     if (method === 'smtp') {
-      result = await sendViaSMTP(supabaseUrl, supabaseAnonKey, settings, params);
+      result = await sendViaSMTP(settings, params);
     } else if (method === 'graph') {
-      result = await sendViaGraph(supabaseUrl, supabaseAnonKey, settings, params);
+      result = await sendViaGraph(settings, params);
     } else if (method === 'resend') {
-      result = await sendViaResend(supabaseUrl, supabaseAnonKey, settings, params);
+      result = await sendViaResend(settings, params);
     } else {
       result = { success: false, error: 'Onbekende methode' };
     }
@@ -142,29 +140,20 @@ export async function sendEmail(
   }
 }
 
-async function sendViaSMTP(
-  supabaseUrl: string,
-  supabaseAnonKey: string,
+function buildMailBody(
+  params: SendEmailParams,
   settings: CompanySettings,
-  params: SendEmailParams
-): Promise<{ success: boolean; error?: string }> {
+  action: 'send'
+): Record<string, unknown> {
   const body: Record<string, unknown> = {
-    action: 'send',
-    smtp: {
-      host: settings.smtp_host,
-      port: settings.smtp_port || 587,
-      user: settings.smtp_user,
-      password: settings.smtp_password,
-      from_name: settings.smtp_from_name || settings.smtp_user,
-      from_email: settings.smtp_from_email || settings.smtp_user,
-    },
+    action,
     to: params.to,
     subject: params.subject,
     text: params.body,
     html: params.html,
   };
 
-  const attachments: any[] = [];
+  const attachments: Array<Record<string, unknown>> = [];
   if (params.attachmentBase64 && params.attachmentName) {
     attachments.push({
       filename: params.attachmentName,
@@ -179,112 +168,30 @@ async function sendViaSMTP(
   if (attachments.length > 0) {
     body.attachments = attachments;
   }
+  return body;
+}
 
-  const response = await fetch(`${supabaseUrl}/functions/v1/smtp-send`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${supabaseAnonKey}`,
-    },
-    body: JSON.stringify(body),
-  });
-
+async function sendViaSMTP(
+  settings: CompanySettings,
+  params: SendEmailParams
+): Promise<{ success: boolean; error?: string }> {
+  const response = await staffEdgeFetch('smtp-send', buildMailBody(params, settings, 'send'));
   return await response.json();
 }
 
 async function sendViaGraph(
-  supabaseUrl: string,
-  supabaseAnonKey: string,
   settings: CompanySettings,
   params: SendEmailParams
 ): Promise<{ success: boolean; error?: string }> {
-  const body: Record<string, unknown> = {
-    action: 'send',
-    graph: {
-      tenant_id: settings.graph_tenant_id,
-      client_id: settings.graph_client_id,
-      client_secret: settings.graph_client_secret,
-      from_email: settings.graph_from_email,
-      from_name: settings.graph_from_name,
-    },
-    to: params.to,
-    subject: params.subject,
-    text: params.body,
-    html: params.html,
-  };
-
-  const attachments: any[] = [];
-  if (params.attachmentBase64 && params.attachmentName) {
-    attachments.push({
-      filename: params.attachmentName,
-      content: params.attachmentBase64,
-      encoding: 'base64',
-    });
-  }
-  const sigAttachment = getSignatureAttachment(settings);
-  if (sigAttachment && params.html) {
-    attachments.push(sigAttachment);
-  }
-  if (attachments.length > 0) {
-    body.attachments = attachments;
-  }
-
-  const response = await fetch(`${supabaseUrl}/functions/v1/graph-send`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${supabaseAnonKey}`,
-    },
-    body: JSON.stringify(body),
-  });
-
+  const response = await staffEdgeFetch('graph-send', buildMailBody(params, settings, 'send'));
   return await response.json();
 }
 
 async function sendViaResend(
-  supabaseUrl: string,
-  supabaseAnonKey: string,
   settings: CompanySettings,
   params: SendEmailParams
 ): Promise<{ success: boolean; error?: string }> {
-  const body: Record<string, unknown> = {
-    action: 'send',
-    resend: {
-      api_key: settings.resend_api_key,
-      from_email: settings.resend_from_email,
-      from_name: settings.resend_from_name,
-    },
-    to: params.to,
-    subject: params.subject,
-    text: params.body,
-    html: params.html,
-  };
-
-  const attachments: any[] = [];
-  if (params.attachmentBase64 && params.attachmentName) {
-    attachments.push({
-      filename: params.attachmentName,
-      content: params.attachmentBase64,
-      encoding: 'base64',
-    });
-  }
-  const sigAttachment = getSignatureAttachment(settings);
-  if (sigAttachment && params.html) {
-    attachments.push(sigAttachment);
-  }
-  if (attachments.length > 0) {
-    body.attachments = attachments;
-  }
-
-  const response = await fetch(`${supabaseUrl}/functions/v1/resend-send`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${supabaseAnonKey}`,
-    },
-    body: JSON.stringify(body),
-  });
-
+  const response = await staffEdgeFetch('resend-send', buildMailBody(params, settings, 'send'));
   return await response.json();
 }
 

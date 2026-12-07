@@ -1,22 +1,16 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
-};
-
-interface GraphConfig {
-  tenant_id: string;
-  client_id: string;
-  client_secret: string;
-}
+import {
+  corsHeaders,
+  json,
+  loadIntegrationSettings,
+  requireStaff,
+  statusOf,
+} from "../_shared/staffAuth.ts";
 
 interface UploadPayload {
   action: "upload" | "test";
-  graph: GraphConfig;
-  user_email: string;
-  folder_path: string;
+  user_email?: string;
+  folder_path?: string;
   file_name?: string;
   file_content_base64?: string;
 }
@@ -94,12 +88,13 @@ async function uploadFile(
   userEmail: string,
   folderPath: string,
   fileName: string,
-  fileContentBase64: string
+  fileContentBase64: string,
 ): Promise<{ webUrl: string; id: string }> {
   await ensureFolder(accessToken, userEmail, folderPath);
 
   const cleanPath = folderPath.replace(/^\/+|\/+$/g, "");
-  const uploadUrl = `https://graph.microsoft.com/v1.0/users/${userEmail}/drive/root:/${cleanPath}/${fileName}:/content`;
+  const uploadUrl =
+    `https://graph.microsoft.com/v1.0/users/${userEmail}/drive/root:/${cleanPath}/${fileName}:/content`;
 
   const binaryString = atob(fileContentBase64);
   const bytes = new Uint8Array(binaryString.length);
@@ -125,7 +120,11 @@ async function uploadFile(
   return { webUrl: result.webUrl || "", id: result.id || "" };
 }
 
-async function testConnection(accessToken: string, userEmail: string, folderPath: string): Promise<{ success: boolean; folderUrl?: string }> {
+async function testConnection(
+  accessToken: string,
+  userEmail: string,
+  folderPath: string,
+): Promise<{ success: boolean; folderUrl?: string }> {
   await ensureFolder(accessToken, userEmail, folderPath);
 
   const cleanPath = folderPath.replace(/^\/+|\/+$/g, "");
@@ -150,64 +149,65 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
+    await requireStaff(req);
+
     const payload: UploadPayload = await req.json();
-    const { action, graph, user_email, folder_path } = payload;
+    const { action } = payload;
+    const settings = await loadIntegrationSettings();
 
-    if (!graph?.tenant_id || !graph?.client_id || !graph?.client_secret) {
-      return new Response(
-        JSON.stringify({ success: false, error: "Graph API configuratie onvolledig: tenant_id, client_id en client_secret zijn verplicht" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    if (!settings.graph_tenant_id || !settings.graph_client_id || !settings.graph_client_secret) {
+      return json(400, {
+        success: false,
+        error:
+          "Graph API configuratie onvolledig: sla tenant_id, client_id en client_secret op in Integraties en probeer opnieuw",
+      });
     }
 
-    if (!user_email) {
-      return new Response(
-        JSON.stringify({ success: false, error: "OneDrive gebruiker e-mail is verplicht" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    const userEmail = payload.user_email || settings.onedrive_user_email || "";
+    if (!userEmail) {
+      return json(400, {
+        success: false,
+        error: "OneDrive gebruiker e-mail is verplicht",
+      });
     }
 
-    const accessToken = await getAccessToken(graph.tenant_id, graph.client_id, graph.client_secret);
+    const accessToken = await getAccessToken(
+      settings.graph_tenant_id,
+      settings.graph_client_id,
+      settings.graph_client_secret,
+    );
 
     if (action === "test") {
-      const result = await testConnection(accessToken, user_email, folder_path || "Facturen");
-      return new Response(
-        JSON.stringify({ success: true, folderUrl: result.folderUrl }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      const folderPath = payload.folder_path || settings.onedrive_folder_path || "Facturen";
+      const result = await testConnection(accessToken, userEmail, folderPath);
+      return json(200, { success: true, folderUrl: result.folderUrl });
     }
 
     if (action === "upload") {
       if (!payload.file_name || !payload.file_content_base64) {
-        return new Response(
-          JSON.stringify({ success: false, error: "Bestandsnaam en inhoud zijn verplicht" }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
+        return json(400, {
+          success: false,
+          error: "Bestandsnaam en inhoud zijn verplicht",
+        });
       }
 
       const result = await uploadFile(
         accessToken,
-        user_email,
-        folder_path || "Facturen",
+        userEmail,
+        payload.folder_path || settings.onedrive_folder_path || "Facturen",
         payload.file_name,
-        payload.file_content_base64
+        payload.file_content_base64,
       );
 
-      return new Response(
-        JSON.stringify({ success: true, webUrl: result.webUrl, id: result.id }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json(200, { success: true, webUrl: result.webUrl, id: result.id });
     }
 
-    return new Response(
-      JSON.stringify({ success: false, error: "Onbekende actie. Gebruik 'upload' of 'test'." }),
-      { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json(400, {
+      success: false,
+      error: "Onbekende actie. Gebruik 'upload' of 'test'.",
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Onbekende fout";
-    return new Response(
-      JSON.stringify({ success: false, error: message }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json(statusOf(err), { success: false, error: message });
   }
 });
