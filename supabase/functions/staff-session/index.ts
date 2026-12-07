@@ -5,7 +5,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
   try {
     const body = await req.json().catch(() => ({}));
-    return gateResponse(await openStaffSession(String(body?.pin || "")));
+    return gateResponse(await openStaffSession(String(body?.pin || ""), req));
   } catch (error) {
     return gateError(error);
   }

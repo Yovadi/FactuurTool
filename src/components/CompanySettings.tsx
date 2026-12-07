@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { supabase, type CompanySettings } from '../lib/supabase';
 import { Building2, Edit2, Mail, Phone, MapPin, CreditCard, Lock, FolderOpen, RefreshCw, Wifi, Network, Zap, FileText, Loader2 } from 'lucide-react';
 import { getLocalRootFolderPath, setLocalRootFolderPath } from '../utils/localSettings';
+import { pinIsSet, resolvePinWrite } from '../utils/pinCrypto';
 
 export function CompanySettings() {
   const [settings, setSettings] = useState<CompanySettings | null>(null);
@@ -11,6 +12,7 @@ export function CompanySettings() {
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'company' | 'building'>('company');
   const [localRootPath, setLocalRootPath] = useState<string | null>(null);
+  const [clearStaffPin, setClearStaffPin] = useState(false);
 
   const isElectron = !!(window as any).electronAPI;
 
@@ -69,7 +71,12 @@ export function CompanySettings() {
     const oldRootPath = localRootPath || settings?.root_folder_path || '';
     const newRootPath = formData.root_folder_path || '';
 
-    const { root_folder_path: _localOnly, ...dbFormData } = formData;
+    const { root_folder_path: _localOnly, staff_pin_code: pinInput, ...rest } = formData;
+    const staffPin = await resolvePinWrite('staff', pinInput, settings?.staff_pin_code, clearStaffPin);
+    const dbFormData = {
+      ...rest,
+      ...(staffPin !== undefined ? { staff_pin_code: staffPin } : {}),
+    };
 
     if (settings) {
       const { data, error } = await supabase
@@ -93,7 +100,7 @@ export function CompanySettings() {
     } else {
       const { data, error } = await supabase
         .from('company_settings')
-        .insert([dbFormData])
+        .insert([{ ...dbFormData, staff_pin_code: staffPin ?? null }])
         .select()
         .single();
 
@@ -129,6 +136,7 @@ export function CompanySettings() {
       }
     }
 
+    setClearStaffPin(false);
     setShowForm(false);
   };
 
@@ -147,7 +155,7 @@ export function CompanySettings() {
         kvk_number: settings.kvk_number || '',
         bank_account: settings.bank_account || '',
         delete_code: settings.delete_code || '1234',
-        staff_pin_code: settings.staff_pin_code || '',
+        staff_pin_code: '',
         root_folder_path: localRootPath || settings.root_folder_path || '',
         test_mode: settings.test_mode || false,
         test_date: settings.test_date || '',
@@ -158,6 +166,7 @@ export function CompanySettings() {
         building_notes: settings.building_notes || '',
       });
     }
+    setClearStaffPin(false);
     setShowForm(true);
   };
 
@@ -409,14 +418,35 @@ export function CompanySettings() {
                   <label className="block text-sm font-medium text-gray-200 mb-1">
                     Personeels-PIN voor de app
                   </label>
+                  {pinIsSet(settings?.staff_pin_code) && (
+                    <p className="text-xs text-green-400 mb-2">Er is al een personeels-PIN ingesteld (niet zichtbaar).</p>
+                  )}
                   <input
-                    type="text"
+                    type="password"
                     inputMode="numeric"
                     value={formData.staff_pin_code || ''}
-                    onChange={(e) => setFormData({ ...formData, staff_pin_code: e.target.value.replace(/\D/g, '').slice(0, 8) })}
+                    onChange={(e) => {
+                      setClearStaffPin(false);
+                      setFormData({ ...formData, staff_pin_code: e.target.value.replace(/\D/g, '').slice(0, 8) });
+                    }}
                     className="w-full px-3 py-2 bg-dark-800 border border-dark-600 text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-gold-500"
-                    placeholder="Leeg = geen lockscreen"
+                    placeholder={pinIsSet(settings?.staff_pin_code) ? 'Nieuwe PIN of leeg laten' : 'Leeg = geen lockscreen'}
+                    disabled={clearStaffPin}
                   />
+                  {pinIsSet(settings?.staff_pin_code) && (
+                    <label className="mt-2 flex items-center gap-2 text-xs text-gray-400">
+                      <input
+                        type="checkbox"
+                        checked={clearStaffPin}
+                        onChange={(e) => {
+                          setClearStaffPin(e.target.checked);
+                          if (e.target.checked) setFormData({ ...formData, staff_pin_code: '' });
+                        }}
+                        className="w-4 h-4 bg-dark-800 border-dark-700 rounded"
+                      />
+                      Personeels-PIN wissen
+                    </label>
+                  )}
                 </div>
               </div>
 

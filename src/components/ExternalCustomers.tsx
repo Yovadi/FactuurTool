@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { Plus, CreditCard as Edit2, Trash2, Mail, Phone, MapPin, Key, AlertCircle } from 'lucide-react';
 import { Pagination } from './Pagination';
+import { pinIsSet, resolvePinWrite } from '../utils/pinCrypto';
 
 type ExternalCustomer = {
   id: string;
@@ -43,6 +44,7 @@ export function ExternalCustomers() {
     country: 'Nederland',
     booking_pin_code: ''
   });
+  const [clearBookingPin, setClearBookingPin] = useState(false);
 
   useEffect(() => {
     loadCustomers();
@@ -66,10 +68,17 @@ export function ExternalCustomers() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    const { booking_pin_code: pinInput, ...rest } = formData;
+    const bookingPin = await resolvePinWrite('booker', pinInput, editingCustomer?.booking_pin_code, clearBookingPin);
+    const payload = {
+      ...rest,
+      ...(bookingPin !== undefined ? { booking_pin_code: bookingPin } : {}),
+    };
+
     if (editingCustomer) {
       const { data, error } = await supabase
         .from('external_customers')
-        .update(formData)
+        .update(payload)
         .eq('id', editingCustomer.id)
         .select()
         .single();
@@ -85,7 +94,7 @@ export function ExternalCustomers() {
     } else {
       const { data, error } = await supabase
         .from('external_customers')
-        .insert([formData])
+        .insert([{ ...payload, booking_pin_code: bookingPin ?? null }])
         .select()
         .single();
 
@@ -101,6 +110,7 @@ export function ExternalCustomers() {
 
     setShowForm(false);
     setEditingCustomer(null);
+    setClearBookingPin(false);
     setFormData({
       company_name: '',
       contact_name: '',
@@ -116,6 +126,7 @@ export function ExternalCustomers() {
 
   const handleEdit = (customer: ExternalCustomer) => {
     setEditingCustomer(customer);
+    setClearBookingPin(false);
     setFormData({
       company_name: customer.company_name,
       contact_name: customer.contact_name,
@@ -125,7 +136,7 @@ export function ExternalCustomers() {
       postal_code: customer.postal_code,
       city: customer.city,
       country: customer.country,
-      booking_pin_code: customer.booking_pin_code || ''
+      booking_pin_code: ''
     });
     setShowForm(true);
   };
@@ -350,16 +361,38 @@ export function ExternalCustomers() {
               <label className="block text-sm font-medium text-gray-300 mb-1">
                 Booking Pincode (optioneel)
               </label>
+              {pinIsSet(editingCustomer?.booking_pin_code) && (
+                <p className="text-xs text-green-400 mb-2">Er is al een booking-PIN ingesteld (niet zichtbaar).</p>
+              )}
               <input
-                type="text"
+                type="password"
+                inputMode="numeric"
                 value={formData.booking_pin_code}
-                onChange={(e) => setFormData({ ...formData, booking_pin_code: e.target.value.replace(/\D/g, '').slice(0, 8) })}
+                onChange={(e) => {
+                  setClearBookingPin(false);
+                  setFormData({ ...formData, booking_pin_code: e.target.value.replace(/\D/g, '').slice(0, 8) });
+                }}
                 className="w-full px-3 py-2 bg-dark-700 border border-dark-600 rounded-lg text-gray-100"
-                placeholder="4 tot 8 cijfers voor zelfstandig boeken"
+                placeholder={pinIsSet(editingCustomer?.booking_pin_code) ? 'Nieuwe PIN of leeg laten' : '4 tot 8 cijfers voor zelfstandig boeken'}
                 maxLength={8}
+                disabled={clearBookingPin}
               />
+              {pinIsSet(editingCustomer?.booking_pin_code) && (
+                <label className="mt-2 flex items-center gap-2 text-xs text-gray-400">
+                  <input
+                    type="checkbox"
+                    checked={clearBookingPin}
+                    onChange={(e) => {
+                      setClearBookingPin(e.target.checked);
+                      if (e.target.checked) setFormData({ ...formData, booking_pin_code: '' });
+                    }}
+                    className="w-4 h-4 bg-dark-800 border-dark-700 rounded"
+                  />
+                  Booking-PIN wissen
+                </label>
+              )}
               <p className="text-xs text-gray-400 mt-1">
-                Geef deze pincode aan de klant zodat ze zelfstandig vergaderruimtes kunnen boeken
+                Nieuwe cijfers worden gehasht opgeslagen. Laat leeg om de huidige PIN te behouden.
               </p>
             </div>
 
@@ -443,10 +476,10 @@ export function ExternalCustomers() {
                           <div>{customer.postal_code} {customer.city}</div>
                         </div>
                       </div>
-                      {customer.booking_pin_code && (
+                      {pinIsSet(customer.booking_pin_code) && (
                         <div className="flex items-center gap-1.5 text-xs text-green-400 bg-green-900 bg-opacity-20 px-2 py-1 rounded flex-shrink-0">
                           <Key size={12} />
-                          <span>{customer.booking_pin_code}</span>
+                          <span>Ingesteld</span>
                         </div>
                       )}
                     </div>
