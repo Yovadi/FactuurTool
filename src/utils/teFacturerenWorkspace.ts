@@ -39,6 +39,15 @@ export function formatSelectionLabel(count: number, total: number): string {
   return `${count} geselecteerd · \u20AC${euro}`;
 }
 
+/** Dutch plural for *factuur nouns (huurfactuur → huurfacturen, not *factuuren). */
+export function pluralizeDutchFactuur(singular: string, count: number): string {
+  if (count === 1) return singular;
+  if (singular.endsWith('factuur')) {
+    return `${singular.slice(0, -'factuur'.length)}facturen`;
+  }
+  return `${singular}en`;
+}
+
 export function formatConceptStripLabel(stats: DraftStats): string {
   if (stats.count <= 0) return 'Concepten (0)';
   const euro = stats.amount.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

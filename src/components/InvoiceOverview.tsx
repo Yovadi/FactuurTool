@@ -14,7 +14,7 @@ import {
   subscribeDataRefresh,
   subscribeTenantsLeasesRealtime,
 } from '../utils/dataRefresh';
-import { formatSelectionLabel, selectionSummary } from '../utils/teFacturerenWorkspace';
+import { formatSelectionLabel, pluralizeDutchFactuur, selectionSummary } from '../utils/teFacturerenWorkspace';
 
 type LeaseWithDetails = Lease & {
   tenant: Tenant;
@@ -559,9 +559,12 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
     setGeneratingScope(null);
 
     if (successCount > 0) {
-      const noun = scope === 'huur' ? 'huurfactuur' : 'boekingfactuur';
+      const noun = pluralizeDutchFactuur(
+        scope === 'huur' ? 'huurfactuur' : 'boekingfactuur',
+        successCount,
+      );
       showToast(
-        `${successCount} ${noun}${successCount !== 1 ? 'en' : ''} aangemaakt als concept.`,
+        `${successCount} ${noun} aangemaakt als concept.`,
         'success'
       );
       loadInvoiceableItems();
@@ -705,7 +708,7 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
               {generating && generatingScope === scope && <Loader2 size={16} className="animate-spin" />}
               {generating && generatingScope === scope
                 ? 'Bezig...'
-                : `Maak ${selection.count} ${ctaNoun}${selection.count !== 1 ? 'en' : ''}`}
+                : `Maak ${selection.count} ${pluralizeDutchFactuur(ctaNoun, selection.count)}`}
             </button>
           </div>
         )}

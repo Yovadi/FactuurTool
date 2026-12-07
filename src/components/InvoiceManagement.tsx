@@ -3701,7 +3701,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
               {onlyOpenInvoices && (() => {
                 const todayIso = amsterdamCalendar().date;
                 const boardInvoices = [...allDraftInvoices, ...allOpenInvoices];
-                const board = partitionOpenstaandBoard(boardInvoices);
+                const board = partitionOpenstaandBoard(boardInvoices, todayIso);
                 const columns = OPENSTAAND_COLUMNS.map((meta) => ({
                   ...meta,
                   list: board[meta.id],

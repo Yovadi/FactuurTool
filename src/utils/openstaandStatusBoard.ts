@@ -50,7 +50,28 @@ export function openstaandColumnForStatus(status: string | null | undefined): Op
   return null;
 }
 
-export function partitionOpenstaandBoard<T extends OpenstaandBoardStatus>(invoices: T[]): {
+/**
+ * Board column for an invoice. Aligns with Overzicht "Te laat": unpaid sent invoices
+ * whose due_date is before today sit in Te laat even when status is still `sent`
+ * (there is no night job that flips status to overdue).
+ */
+export function openstaandColumnForInvoice(
+  invoice: OpenstaandBoardStatus,
+  todayIso: string,
+): OpenstaandColumnId | null {
+  if (invoice.status === 'draft') return 'draft';
+  if (invoice.status === 'overdue') return 'overdue';
+  if (invoice.status === 'sent') {
+    if (invoice.due_date && invoice.due_date < todayIso) return 'overdue';
+    return 'sent';
+  }
+  return null;
+}
+
+export function partitionOpenstaandBoard<T extends OpenstaandBoardStatus>(
+  invoices: T[],
+  todayIso: string,
+): {
   overdue: T[];
   sent: T[];
   draft: T[];
@@ -59,7 +80,7 @@ export function partitionOpenstaandBoard<T extends OpenstaandBoardStatus>(invoic
   const sent: T[] = [];
   const draft: T[] = [];
   for (const invoice of invoices) {
-    const column = openstaandColumnForStatus(invoice.status);
+    const column = openstaandColumnForInvoice(invoice, todayIso);
     if (column === 'overdue') overdue.push(invoice);
     else if (column === 'sent') sent.push(invoice);
     else if (column === 'draft') draft.push(invoice);
@@ -91,16 +112,18 @@ export function calendarDaysBetween(fromIso: string, toIso: string): number {
 
 /**
  * Age label for a board card.
- * Overdue → days past due_date; sent → days since invoice_date; draft → null.
+ * Te laat (status overdue or sent past due) → days past due_date;
+ * Verstuurd → days since invoice_date; draft → null.
  */
 export function openstaandAgeDays(
   invoice: OpenstaandBoardStatus,
   todayIso: string,
 ): number | null {
-  if (invoice.status === 'overdue' && invoice.due_date) {
+  const column = openstaandColumnForInvoice(invoice, todayIso);
+  if (column === 'overdue' && invoice.due_date) {
     return Math.max(0, calendarDaysBetween(invoice.due_date, todayIso));
   }
-  if (invoice.status === 'sent' && invoice.invoice_date) {
+  if (column === 'sent' && invoice.invoice_date) {
     return Math.max(0, calendarDaysBetween(invoice.invoice_date, todayIso));
   }
   return null;
@@ -113,10 +136,11 @@ export function formatOpenstaandAgeLabel(
   if (invoice.status === 'draft') {
     return 'Concept — nog niet verstuurd';
   }
+  const column = openstaandColumnForInvoice(invoice, todayIso);
   const days = openstaandAgeDays(invoice, todayIso);
   if (days === null) return '';
   if (days === 0) {
-    return invoice.status === 'overdue' ? 'Vandaag vervallen' : 'Vandaag verstuurd';
+    return column === 'overdue' ? 'Vandaag vervallen' : 'Vandaag verstuurd';
   }
   return `${days} dagen`;
 }
