@@ -171,31 +171,48 @@ ipcMain.handle('send-email-with-pdf', async (event, pdfBuffer, to, subject, body
 
     if (process.platform === 'win32') {
       try {
-        const { execSync } = require('child_process');
+        const { execFileSync } = require('child_process');
 
-        let psScript = `
-          $outlook = New-Object -ComObject Outlook.Application
-          $mail = $outlook.CreateItem(0)
-          $mail.To = "${to.replace(/"/g, '""')}"
-          $mail.Subject = "${subject.replace(/"/g, '""')}"
-          $mail.Body = @"
-${body.replace(/"/g, '""')}
-"@
-          $mail.Attachments.Add("${tempFilePath.replace(/\\/g, '\\\\')}")
-          $mail.Display()
-        `;
+        // Never interpolate untrusted mail fields into PowerShell source.
+        // Pass JSON via a temp file and bind properties from ConvertFrom-Json.
+        const payloadPath = path.join(tempDir, `outlook-payload-${Date.now()}.json`);
+        fs.writeFileSync(
+          payloadPath,
+          JSON.stringify({
+            to: String(to || ''),
+            subject: String(subject || ''),
+            body: String(body || ''),
+            attachment: tempFilePath,
+          }),
+          'utf8'
+        );
+
+        const psScript = [
+          '$ErrorActionPreference = "Stop"',
+          `$payload = Get-Content -LiteralPath ${JSON.stringify(payloadPath)} -Raw -Encoding UTF8 | ConvertFrom-Json`,
+          '$outlook = New-Object -ComObject Outlook.Application',
+          '$mail = $outlook.CreateItem(0)',
+          '$mail.To = [string]$payload.to',
+          '$mail.Subject = [string]$payload.subject',
+          '$mail.Body = [string]$payload.body',
+          '$mail.Attachments.Add([string]$payload.attachment) | Out-Null',
+          '$mail.Display()',
+        ].join('\r\n');
 
         const psScriptPath = path.join(tempDir, `outlook-script-${Date.now()}.ps1`);
         fs.writeFileSync(psScriptPath, psScript, 'utf8');
 
-        execSync(`powershell -ExecutionPolicy Bypass -File "${psScriptPath}"`, {
-          windowsHide: true
-        });
+        execFileSync(
+          'powershell.exe',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psScriptPath],
+          { windowsHide: true }
+        );
 
         setTimeout(() => {
           try {
             fs.unlinkSync(tempFilePath);
             fs.unlinkSync(psScriptPath);
+            fs.unlinkSync(payloadPath);
           } catch (err) {
             console.error('Error deleting temp files:', err);
           }
