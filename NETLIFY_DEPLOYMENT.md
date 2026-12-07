@@ -19,12 +19,13 @@ De staff/admin facturatietool draait lokaal als **Electron**-app (`npm run elect
 2. Build settings komen uit `netlify.toml`:
    - **Build command:** `node scripts/prepare-booking-public.mjs`
    - **Publish directory:** `booking-site`
-3. Zet site environment variables (verplicht; deploy faalt zonder):
+3. Zet site environment variables (verplicht voor production):
    - `VITE_SUPABASE_URL` — Supabase project URL
    - `VITE_SUPABASE_ANON_KEY` — Supabase anon (public) key
+   - Scope bij voorkeur **Production + Deploy Previews** (anders werkt alleen production inject; previews tonen dan “niet geconfigureerd”)
 4. Deploy. Na ~1 minuut is de boekingspagina live.
 
-Zonder die env vars stopt de build expres (fail closed). Hardcoded keys horen niet in git of in `public/booking.html`.
+**Production** faalt expres zonder die env vars. Deploy Previews mogen zonder vars bouwen; de pagina faalt dan gesloten in de browser tot de vars ook voor previews aan staan. Hardcoded keys horen niet in git of in `public/booking.html`.
 
 ## Stap 2: URLs
 
@@ -75,9 +76,9 @@ Installeer de nieuwe Windows-build. Netlify wordt hierdoor niet bijgewerkt.
 
 ## Troubleshooting
 
-### Deploy faalt op ontbrekende env
+### Deploy faalt op ontbrekende env (production)
 
-Zet `VITE_SUPABASE_URL` en `VITE_SUPABASE_ANON_KEY` onder Netlify **Site settings → Environment variables**, daarna opnieuw deployen.
+Zet `VITE_SUPABASE_URL` en `VITE_SUPABASE_ANON_KEY` onder Netlify **Site settings → Environment variables** (scopes: Production, idealiter ook Deploy Previews), daarna opnieuw deployen.
 
 ### Boekingspagina toont “niet geconfigureerd”
 
