@@ -4,7 +4,7 @@ import { createSettingsBackup } from './settingsBackup';
 import { addCalendarDays, amsterdamInstant, amsterdamNextMonthStart } from './amsterdamCalendar';
 import { getCurrentDate, getCurrentDateString } from './dateHelpers';
 import { buildLeaseRentDraft } from './leaseRentDraft';
-import { pendingIndexation } from './rentIndexation';
+import { effectiveIndexationSpace, pendingIndexation } from './rentIndexation';
 import { buildMeetingInvoiceDraft, groupMeetingBookings, previousAmsterdamMonth } from './meetingInvoiceDraft';
 
 export { SERVER_SKIP_JOB_TYPES, runsOnServer } from './serverJobTypes';
@@ -308,7 +308,9 @@ const applyRentIndexation = async (job: ScheduledJob) => {
 
     const { data: leases } = await supabase
       .from('leases')
-      .select('id, tenant_id, last_indexation_at, tenant:tenants(company_name), lease_spaces(*)')
+      .select(
+        'id, tenant_id, last_indexation_at, tenant:tenants(company_name), lease_spaces(id, space_id, monthly_rent, price_per_sqm, space:office_spaces(rate_per_sqm, space_type, square_footage, diversen_calculation))'
+      )
       .eq('status', 'active')
       .eq('lease_type', 'full_time');
 
@@ -325,11 +327,17 @@ const applyRentIndexation = async (job: ScheduledJob) => {
           tenant_id: lease.tenant_id,
           tenantName: tenant?.company_name || 'Onbekende huurder',
           last_indexation_at: lease.last_indexation_at,
-          spaces: (lease.lease_spaces || []).map((space: any) => ({
-            id: space.id,
-            monthly_rent: Number(space.monthly_rent) || 0,
-            price_per_sqm: Number(space.price_per_sqm) || 0,
-          })),
+          spaces: (lease.lease_spaces || []).map((space: any) =>
+            effectiveIndexationSpace(
+              {
+                id: space.id,
+                space_id: space.space_id,
+                monthly_rent: space.monthly_rent,
+                price_per_sqm: space.price_per_sqm,
+              },
+              Array.isArray(space.space) ? space.space[0] : space.space
+            )
+          ),
         };
       }),
       percentage,

@@ -1,7 +1,12 @@
 import { supabase } from '../lib/supabase';
 import { getCurrentDateString } from './dateHelpers';
 import { createLeaseNotification } from './notificationHelper';
-import { pendingIndexation, type IndexationLease, type IndexationPreview } from './rentIndexation';
+import {
+  effectiveIndexationSpace,
+  pendingIndexation,
+  type IndexationLease,
+  type IndexationPreview,
+} from './rentIndexation';
 
 function tenantName(row: { tenant?: { company_name?: string } | { company_name?: string }[] | null }): string {
   const tenant = Array.isArray(row.tenant) ? row.tenant[0] : row.tenant;
@@ -11,7 +16,9 @@ function tenantName(row: { tenant?: { company_name?: string } | { company_name?:
 async function loadLeases(): Promise<IndexationLease[]> {
   const { data, error } = await supabase
     .from('leases')
-    .select('id, tenant_id, last_indexation_at, tenant:tenants(company_name), lease_spaces(id, monthly_rent, price_per_sqm)')
+    .select(
+      'id, tenant_id, last_indexation_at, tenant:tenants(company_name), lease_spaces(id, space_id, monthly_rent, price_per_sqm, space:office_spaces(rate_per_sqm, space_type, square_footage, diversen_calculation))'
+    )
     .eq('status', 'active')
     .eq('lease_type', 'full_time');
 
@@ -22,11 +29,17 @@ async function loadLeases(): Promise<IndexationLease[]> {
     tenant_id: lease.tenant_id,
     tenantName: tenantName(lease),
     last_indexation_at: lease.last_indexation_at,
-    spaces: (lease.lease_spaces || []).map((space: any) => ({
-      id: space.id,
-      monthly_rent: Number(space.monthly_rent) || 0,
-      price_per_sqm: Number(space.price_per_sqm) || 0,
-    })),
+    spaces: (lease.lease_spaces || []).map((space: any) =>
+      effectiveIndexationSpace(
+        {
+          id: space.id,
+          space_id: space.space_id,
+          monthly_rent: space.monthly_rent,
+          price_per_sqm: space.price_per_sqm,
+        },
+        Array.isArray(space.space) ? space.space[0] : space.space
+      )
+    ),
   }));
 }
 
@@ -74,6 +87,16 @@ export async function applyPendingIndexation(percentage: number): Promise<Indexa
         .update({ monthly_rent: line.newRent, price_per_sqm: line.newRate })
         .eq('id', line.id);
       if (error) throw error;
+
+      // Invoices read office_spaces.rate_per_sqm first (see billedCatalogRent). Without this,
+      // bedrijfsruimte/kantoor raises look applied in Automatiseringen but stay old on facturen.
+      if (line.syncOfficeRate && line.spaceId) {
+        const { error: officeError } = await supabase
+          .from('office_spaces')
+          .update({ rate_per_sqm: line.newRate })
+          .eq('id', line.spaceId);
+        if (officeError) throw officeError;
+      }
     }
 
     const { error: leaseError } = await supabase
