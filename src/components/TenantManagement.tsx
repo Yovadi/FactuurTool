@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { supabase, type Tenant, type CompanySettings } from '../lib/supabase';
 import { Plus, CreditCard as Edit2, Trash2, Mail, Phone, MapPin, Key, Users, Building2, AlertCircle, CheckCircle, Calendar } from 'lucide-react';
 import { BookingOverview } from './BookingOverview';
-import { getLocalRootFolderPath } from '../utils/localSettings';
+import { getLocalRootFolderPath, withTrustedRootFolder } from '../utils/localSettings';
 import { SkeletonTable } from './SkeletonLoader';
 import { Pagination } from './Pagination';
 import {
@@ -130,8 +130,7 @@ export function TenantManagement({ isActive = true }: TenantManagementProps) {
     if (!tenantsError) setTenants(tenantsData || []);
     if (!externalError) setExternalCustomers(externalData || []);
     if (settingsData) {
-      if (localPath) settingsData.root_folder_path = localPath;
-      setCompanySettings(settingsData);
+      setCompanySettings(withTrustedRootFolder(settingsData, localPath));
     }
     setLoading(false);
   };

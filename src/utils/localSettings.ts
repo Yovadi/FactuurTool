@@ -1,3 +1,8 @@
+function hasElectronFsApi(): boolean {
+  const electronAPI = (window as any).electronAPI;
+  return !!(electronAPI?.setLocalSetting || electronAPI?.savePDF);
+}
+
 export async function getLocalRootFolderPath(): Promise<string | null> {
   const electronAPI = (window as any).electronAPI;
   if (!electronAPI?.getLocalSetting) return null;
@@ -25,10 +30,28 @@ export async function setLocalRootFolderPath(path: string): Promise<boolean> {
 }
 
 /**
- * Prefer the machine-local invoices root. Fall back to the legacy DB path for display
- * only — Electron will not trust FS IPC until the root is set via the folder dialog.
+ * Operational invoices root for FS work.
+ * In Electron only the dialog-confirmed local root is trusted — never the legacy DB path.
+ * Outside Electron the DB path remains available for display-only/non-FS flows.
  */
 export async function getEffectiveRootFolderPath(dbPath?: string | null): Promise<string | null> {
   const localPath = await getLocalRootFolderPath();
-  return localPath || dbPath || null;
+  if (localPath) return localPath;
+  if (hasElectronFsApi()) return null;
+  return dbPath || null;
+}
+
+/** Overlay settings with the trusted local root; clear DB fallback in Electron when unset. */
+export function withTrustedRootFolder<T extends { root_folder_path?: string | null }>(
+  settings: T | null | undefined,
+  localPath: string | null
+): T | null {
+  if (!settings) return null;
+  if (hasElectronFsApi()) {
+    return { ...settings, root_folder_path: localPath };
+  }
+  if (localPath) {
+    return { ...settings, root_folder_path: localPath };
+  }
+  return settings;
 }

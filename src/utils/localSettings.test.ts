@@ -11,7 +11,6 @@ const api = {
     value: store[key] ?? null,
   }),
   setLocalSetting: async (key: string, value: string): Promise<SettingResult> => {
-    // Mirror main-process rule: only current root or a dialog-authorized path.
     if (key === 'root_folder_path') {
       if (!value) return { success: false, error: 'empty' };
       if (store.root_folder_path === value) return { success: true };
@@ -25,6 +24,7 @@ const api = {
     store[key] = value;
     return { success: true };
   },
+  savePDF: async () => ({ success: true }),
 };
 
 (globalThis as any).window = { electronAPI: api };
@@ -34,28 +34,31 @@ async function main() {
     getLocalRootFolderPath,
     setLocalRootFolderPath,
     getEffectiveRootFolderPath,
+    withTrustedRootFolder,
   } = await import('./localSettings.ts');
 
   assert.equal(await getLocalRootFolderPath(), null);
 
-  // DB fallback is display-only; it must not silently pin the jail.
-  const effective = await getEffectiveRootFolderPath('C:\\HAL5\\Facturen');
-  assert.equal(effective, 'C:\\HAL5\\Facturen');
+  // In Electron, DB fallback must not become an operational FS root.
+  assert.equal(await getEffectiveRootFolderPath('C:\\HAL5\\Facturen'), null);
   assert.equal(await getLocalRootFolderPath(), null);
 
-  assert.equal(await setLocalRootFolderPath('C:\\HAL5\\Facturen'), false);
+  const cleared = withTrustedRootFolder({ root_folder_path: 'C:\\HAL5\\Facturen' }, null);
+  assert.equal(cleared?.root_folder_path, null);
 
   allowDialogPath = 'C:\\HAL5\\Facturen';
   assert.equal(await setLocalRootFolderPath('C:\\HAL5\\Facturen'), true);
-  assert.equal(await getLocalRootFolderPath(), 'C:\\HAL5\\Facturen');
+  assert.equal(await getEffectiveRootFolderPath('D:\\Other'), 'C:\\HAL5\\Facturen');
+
+  const trusted = withTrustedRootFolder({ root_folder_path: 'D:\\Other' }, 'C:\\HAL5\\Facturen');
+  assert.equal(trusted?.root_folder_path, 'C:\\HAL5\\Facturen');
 
   assert.equal(await setLocalRootFolderPath('D:\\Evil'), false);
-  assert.equal(await getLocalRootFolderPath(), 'C:\\HAL5\\Facturen');
-  assert.equal(await setLocalRootFolderPath('C:\\HAL5\\Facturen'), true);
 
-  // Outside Electron, missing API must not block settings saves.
+  // Outside Electron, missing API must not block settings saves / display fallback.
   (globalThis as any).window = {};
   assert.equal(await setLocalRootFolderPath('C:\\Anywhere'), true);
+  assert.equal(await getEffectiveRootFolderPath('C:\\Browser'), 'C:\\Browser');
 
   console.log('localSettings.test.ts: ok');
 }

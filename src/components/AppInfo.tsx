@@ -13,6 +13,7 @@ export function AppInfo() {
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string>('');
   const [localRootPath, setLocalRootPath] = useState<string | null>(null);
+  const [pickedRootViaDialog, setPickedRootViaDialog] = useState(false);
 
   const [formData, setFormData] = useState({
     root_folder_path: '',
@@ -70,6 +71,7 @@ export function AppInfo() {
         calendar_sync_enabled: settings.calendar_sync_enabled || false,
       });
     }
+    setPickedRootViaDialog(false);
     setShowForm(true);
   };
 
@@ -80,13 +82,19 @@ export function AppInfo() {
       const { root_folder_path: localPath, ...dbFormData } = formData;
 
       let rootSaveFailed = false;
-      if (localPath) {
+      const sameAsTrustedLocal = !!localRootPath && localRootPath === localPath;
+      const shouldPersistRoot =
+        !!localPath &&
+        (sameAsTrustedLocal || pickedRootViaDialog || (!!localRootPath && localRootPath !== localPath));
+
+      if (shouldPersistRoot) {
         const saved = await setLocalRootFolderPath(localPath);
         if (!saved) {
           notify('Facturenmap kon niet worden opgeslagen. Kies de map opnieuw via Bladeren.', 'error');
           rootSaveFailed = true;
         } else {
           setLocalRootPath(localPath);
+          setPickedRootViaDialog(false);
         }
       }
 
@@ -191,6 +199,7 @@ export function AppInfo() {
                         const result = await window.electronAPI.selectFolder();
                         if (result.success && result.path) {
                           setFormData({ ...formData, root_folder_path: result.path });
+                          setPickedRootViaDialog(true);
                         }
                       }}
                       className="flex items-center gap-2 bg-dark-800 text-gray-200 px-4 py-2 rounded-lg hover:bg-dark-700 transition-colors border border-dark-700"

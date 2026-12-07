@@ -11,6 +11,7 @@ export function CompanySettings() {
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'company' | 'building'>('company');
   const [localRootPath, setLocalRootPath] = useState<string | null>(null);
+  const [pickedRootViaDialog, setPickedRootViaDialog] = useState(false);
 
   const isElectron = !!(window as any).electronAPI;
 
@@ -108,8 +109,12 @@ export function CompanySettings() {
     }
 
     let rootSaveFailed = false;
+    const sameAsTrustedLocal = !!localRootPath && localRootPath === newRootPath;
+    const shouldPersistRoot =
+      !!newRootPath &&
+      (sameAsTrustedLocal || pickedRootViaDialog || (!!localRootPath && localRootPath !== newRootPath));
 
-    if (oldRootPath && newRootPath && oldRootPath !== newRootPath && localRootPath && window.electronAPI?.moveAllFolders) {
+    if (shouldPersistRoot && oldRootPath && newRootPath && oldRootPath !== newRootPath && localRootPath && window.electronAPI?.moveAllFolders) {
       try {
         // New root must come from the folder dialog; previous_root is recorded by main.
         const switched = await setLocalRootFolderPath(newRootPath);
@@ -118,6 +123,7 @@ export function CompanySettings() {
           rootSaveFailed = true;
         } else {
           setLocalRootPath(newRootPath);
+          setPickedRootViaDialog(false);
 
           const result = await window.electronAPI.moveAllFolders(oldRootPath, newRootPath);
           if (result.success) {
@@ -133,13 +139,14 @@ export function CompanySettings() {
       } catch (moveErr) {
         console.error('Error moving folders:', moveErr);
       }
-    } else if (newRootPath) {
+    } else if (shouldPersistRoot && newRootPath) {
       const saved = await setLocalRootFolderPath(newRootPath);
       if (!saved) {
         console.error('Invoices root was rejected; choose the folder via Bladeren');
         rootSaveFailed = true;
       } else {
         setLocalRootPath(newRootPath);
+        setPickedRootViaDialog(false);
       }
     }
 
@@ -174,6 +181,7 @@ export function CompanySettings() {
         building_notes: settings.building_notes || '',
       });
     }
+    setPickedRootViaDialog(false);
     setShowForm(true);
   };
 
@@ -201,6 +209,7 @@ export function CompanySettings() {
       meter_cabinet_info: '',
       building_notes: '',
     });
+    setPickedRootViaDialog(false);
     setShowForm(false);
   };
 
@@ -209,6 +218,7 @@ export function CompanySettings() {
       const result = await window.electronAPI.selectFolder();
       if (result.success && result.path) {
         setFormData({ ...formData, root_folder_path: result.path });
+        setPickedRootViaDialog(true);
       }
     } else {
       console.warn('Folder selectie is alleen beschikbaar in de desktop applicatie');
