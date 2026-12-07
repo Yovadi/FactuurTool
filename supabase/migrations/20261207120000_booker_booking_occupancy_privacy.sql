@@ -5,8 +5,9 @@
   - Bookers can no longer SELECT every meeting_room_bookings row (ids, tenant ids, notes, prices).
   - Calendar occupancy goes through RPC meeting_room_booking_occupancy (space/date/times/status only).
   - Bookers still SELECT their own booking rows (list + edit/cancel).
-  - Direct booker INSERT on bookings/patterns is removed; create (incl. recurring series) goes via
+  - Direct booker INSERT/UPDATE on bookings (and INSERT on patterns) is removed; mutations go via
     Edge Function booking-mutate with the service role.
+  - Overlap trigger is SECURITY DEFINER so it still sees all rows after booker SELECT is own-only.
 
   How Youri applies this (Cursor web / browser)
   1. Open Supabase → SQL → New query.
@@ -87,6 +88,37 @@ CREATE POLICY "Booker reads own bookings"
     )
   );
 
--- Mutations for create (single + recurring) go through booking-mutate (service role).
+-- Mutations go through booking-mutate (service role); no direct booker writes.
 DROP POLICY IF EXISTS "Booker inserts own booking" ON public.meeting_room_bookings;
+DROP POLICY IF EXISTS "Booker updates own booking" ON public.meeting_room_bookings;
 DROP POLICY IF EXISTS "Booker inserts own pattern" ON public.recurring_booking_patterns;
+
+-- Overlap checks must see every non-cancelled booking, even when the invoker
+-- (booker JWT) can only SELECT their own rows under RLS.
+CREATE OR REPLACE FUNCTION public.prevent_meeting_room_overlap()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.status = 'cancelled' THEN
+    RETURN NEW;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.meeting_room_bookings b
+    WHERE b.space_id = NEW.space_id
+      AND b.booking_date = NEW.booking_date
+      AND b.status IS DISTINCT FROM 'cancelled'
+      AND b.id IS DISTINCT FROM NEW.id
+      AND NEW.start_time < b.end_time
+      AND NEW.end_time > b.start_time
+  ) THEN
+    RAISE EXCEPTION 'Deze ruimte is al geboekt voor het gekozen tijdslot';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;

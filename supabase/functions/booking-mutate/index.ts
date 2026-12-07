@@ -381,6 +381,20 @@ async function createRecurringSeries(admin: SupabaseClient, claims: BookerClaims
 
   const { room, discountPercentage, vatRate } = await loadRoomAndDiscount(admin, spaceId, claims);
 
+  // Price the series before inserting the pattern so a pricing failure never orphans a pattern.
+  const pricedRows = dates.map((bookingDate) => ({
+    ...pricedRow(
+      { spaceId, bookingDate, startTime, endTime },
+      claims,
+      room,
+      discountPercentage,
+      vatRate,
+      notes,
+    ),
+    status: "pending",
+    is_exception: false,
+  }));
+
   const { data: pattern, error: patternError } = await admin
     .from("recurring_booking_patterns")
     .insert({
@@ -405,40 +419,35 @@ async function createRecurringSeries(admin: SupabaseClient, claims: BookerClaims
     });
   }
 
-  const rows = dates.map((bookingDate) => ({
-    ...pricedRow(
-      { spaceId, bookingDate, startTime, endTime },
-      claims,
-      room,
-      discountPercentage,
-      vatRate,
-      notes,
-    ),
-    status: "pending",
+  const rows = pricedRows.map((row) => ({
+    ...row,
     recurring_pattern_id: pattern.id,
-    is_exception: false,
   }));
 
-  const { data: bookings, error: insertError } = await admin
-    .from("meeting_room_bookings")
-    .insert(rows)
-    .select("id, booking_date");
+  try {
+    const { data: bookings, error: insertError } = await admin
+      .from("meeting_room_bookings")
+      .insert(rows)
+      .select("id, booking_date");
 
-  if (insertError) {
+    if (insertError) {
+      const overlap = /al geboekt|overlap|exclusion/i.test(insertError.message || "");
+      throw Object.assign(
+        new Error(overlap ? "Een of meer tijdsloten in deze reeks zijn al bezet" : "Reeks aanmaken mislukt"),
+        { status: overlap ? 409 : 400, detail: insertError.message },
+      );
+    }
+
+    return {
+      pattern: { id: pattern.id },
+      created_count: bookings?.length || 0,
+      bookings: bookings || [],
+    };
+  } catch (error) {
     // Best-effort cleanup so a failed series does not leave an orphan pattern.
     await admin.from("recurring_booking_patterns").delete().eq("id", pattern.id);
-    const overlap = /al geboekt|overlap|exclusion/i.test(insertError.message || "");
-    throw Object.assign(
-      new Error(overlap ? "Een of meer tijdsloten in deze reeks zijn al bezet" : "Reeks aanmaken mislukt"),
-      { status: overlap ? 409 : 400, detail: insertError.message },
-    );
+    throw error;
   }
-
-  return {
-    pattern: { id: pattern.id },
-    created_count: bookings?.length || 0,
-    bookings: bookings || [],
-  };
 }
 
 Deno.serve(async (req: Request) => {

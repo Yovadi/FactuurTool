@@ -3490,11 +3490,12 @@
                 renderCalendar();
                 renderMiniCalendars();
             } catch (error) {
+                // Do not rethrow: callers often refresh after a successful mutate.
+                // A reload failure must not look like the booking itself failed.
                 console.error('Agenda load failed:', error);
                 if (!silent) {
                     showToast('Agenda laden mislukt. Vernieuw de pagina of log opnieuw in.', 'error');
                 }
-                throw error;
             } finally {
                 if (!silent && loadingEl) loadingEl.style.display = 'none';
             }
