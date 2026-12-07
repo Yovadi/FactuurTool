@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle, AlertTriangle, XCircle, Zap, Clock } from 'lucide-react';
 import {
   formatNightJobDateTime,
+  isOverviewNightJob,
   type NightJobHealth,
   type NightJobSummary,
 } from '../utils/nightJobStatus';
@@ -111,9 +112,10 @@ export function NightJobStatusPanel({
   if (!summary) return null;
 
   const tone = healthTone[summary.health];
+  // Overzicht details follow staff-facing night jobs; backup stays on Automatiseringen only.
   const detailJobs = summary.health === 'idle'
-    ? summary.jobs
-    : summary.jobs.filter((job) => job.is_enabled);
+    ? summary.jobs.filter((job) => isOverviewNightJob(job.job_type))
+    : summary.jobs.filter((job) => job.is_enabled && isOverviewNightJob(job.job_type));
   const showExpand = detailJobs.length > 0;
 
   return (

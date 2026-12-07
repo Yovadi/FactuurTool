@@ -38,11 +38,22 @@ const JOB_LABELS: Record<string, string> = {
   settings_backup: 'Instellingen-backup',
 };
 
+/**
+ * Backup stays on by default and is not a staff billing/ops night job.
+ * Overzicht "Nachttaken actief" / health must ignore it (FAC-67).
+ */
+export const OVERVIEW_NIGHT_JOB_EXCLUDE = new Set(['settings_backup']);
+
 /** Jobs still due this long after next_run_at are treated as stuck. */
 export const STALE_GRACE_MS = 2 * 60 * 60 * 1000;
 
 export function nightJobLabel(jobType: string): string {
   return JOB_LABELS[jobType] || jobType;
+}
+
+/** True for jobs that count toward Overzicht Nachttaken OK / actief / attention. */
+export function isOverviewNightJob(jobType: string): boolean {
+  return Boolean(JOB_LABELS[jobType]) && !OVERVIEW_NIGHT_JOB_EXCLUDE.has(jobType);
 }
 
 export function formatNightJobDateTime(iso: string | null): string {
@@ -104,14 +115,16 @@ export function summarizeNightJobs(jobs: NightJobRow[], now: Date = new Date()):
     };
   });
 
-  const enabled = displays.filter((job) => job.is_enabled);
+  // Staff-facing signal: ignore settings_backup so leaving backup on does not read as "Nachttaken OK · 1 actief".
+  const overviewJobs = displays.filter((job) => isOverviewNightJob(job.job_type));
+  const enabled = overviewJobs.filter((job) => job.is_enabled);
   const latestRunAt = enabled
     .map((job) => job.last_run_at)
     .filter((value): value is string => !!value)
     .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
 
   if (enabled.length === 0) {
-    const total = displays.length;
+    const total = overviewJobs.length;
     return {
       health: 'idle',
       headline: total > 0 ? 'Nachttaken uit' : 'Geen actieve nachttaken',
@@ -136,6 +149,7 @@ export function summarizeNightJobs(jobs: NightJobRow[], now: Date = new Date()):
   }
 
   const stale = known.filter((job) => {
+    if (!isOverviewNightJob(job.job_type)) return false;
     if (!isNightJobEnabled(job.is_enabled) || !job.next_run_at) return false;
     return new Date(job.next_run_at).getTime() < now.getTime() - STALE_GRACE_MS;
   });
