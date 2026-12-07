@@ -107,13 +107,16 @@ export function CompanySettings() {
       }
     }
 
-    if (newRootPath) {
-      await setLocalRootFolderPath(newRootPath);
-      setLocalRootPath(newRootPath);
-    }
-
     if (oldRootPath && newRootPath && oldRootPath !== newRootPath && window.electronAPI?.moveAllFolders) {
       try {
+        // Establish current root in local settings first so main can record previous_root,
+        // then switch to the new root and move only between those two trusted roots.
+        if (!localRootPath && oldRootPath) {
+          await setLocalRootFolderPath(oldRootPath);
+        }
+        await setLocalRootFolderPath(newRootPath);
+        setLocalRootPath(newRootPath);
+
         const result = await window.electronAPI.moveAllFolders(oldRootPath, newRootPath);
         if (result.success) {
           const movedCount = result.moved?.length || 0;
@@ -127,6 +130,9 @@ export function CompanySettings() {
       } catch (moveErr) {
         console.error('Error moving folders:', moveErr);
       }
+    } else if (newRootPath) {
+      await setLocalRootFolderPath(newRootPath);
+      setLocalRootPath(newRootPath);
     }
 
     setShowForm(false);

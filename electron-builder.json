@@ -14,7 +14,7 @@
     "target": "nsis",
     "artifactName": "${productName}-Setup-${version}.${ext}"
   },
-  "asar": false,
+  "asar": true,
   "extraMetadata": {
     "main": "electron/main.js"
   },
