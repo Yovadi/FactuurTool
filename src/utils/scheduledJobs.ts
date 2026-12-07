@@ -57,6 +57,9 @@ export const checkAndRunScheduledJobs = async (options?: { skip?: Set<string>; s
         await completePastBookings(job);
       } else if (job.job_type === 'settings_backup') {
         await runSettingsBackup(job);
+      } else {
+        // Claimed an unrecognized type — surface as failure instead of leaving the claim lease silent.
+        throw new Error(`Onbekende nachttaak: ${job.job_type}`);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Een nachttaak is mislukt.';
@@ -124,12 +127,21 @@ async function updateScheduledJobRow(
   }
 }
 
-async function recordJobFailure(job: ScheduledJob, message: string) {
-  await updateScheduledJobRow(job.id, {
-    last_run_at: new Date().toISOString(),
-    last_run_status: 'error',
-    last_error: message.slice(0, 500),
-  });
+/** Best-effort failure status write — must not throw into the job loop. */
+async function recordJobFailure(job: ScheduledJob, message: string): Promise<void> {
+  try {
+    await updateScheduledJobRow(job.id, {
+      last_run_at: new Date().toISOString(),
+      last_run_status: 'error',
+      last_error: message.slice(0, 500),
+    });
+  } catch (recordError) {
+    console.error(
+      'Nachttaak-status kon niet worden opgeslagen',
+      job.job_type,
+      recordError instanceof Error ? recordError.message : recordError,
+    );
+  }
 }
 
 async function advanceJobToNextMonth(job: ScheduledJob) {
