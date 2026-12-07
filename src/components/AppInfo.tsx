@@ -14,6 +14,7 @@ export function AppInfo() {
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string>('');
   const [localRootPath, setLocalRootPath] = useState<string | null>(null);
+  const [pickedRootViaDialog, setPickedRootViaDialog] = useState(false);
 
   const [formData, setFormData] = useState({
     root_folder_path: '',
@@ -72,6 +73,7 @@ export function AppInfo() {
         calendar_sync_enabled: settings.calendar_sync_enabled || false,
       });
     }
+    setPickedRootViaDialog(false);
     setClearStaffPin(false);
     setShowForm(true);
   };
@@ -87,9 +89,21 @@ export function AppInfo() {
         ...(staffPin !== undefined ? { staff_pin_code: staffPin } : {}),
       };
 
-      if (localPath) {
-        await setLocalRootFolderPath(localPath);
-        setLocalRootPath(localPath);
+      let rootSaveFailed = false;
+      const sameAsTrustedLocal = !!localRootPath && localRootPath === localPath;
+      const shouldPersistRoot =
+        !!localPath &&
+        (sameAsTrustedLocal || pickedRootViaDialog || (!!localRootPath && localRootPath !== localPath));
+
+      if (shouldPersistRoot) {
+        const saved = await setLocalRootFolderPath(localPath);
+        if (!saved) {
+          notify('Facturenmap kon niet worden opgeslagen. Kies de map opnieuw via Bladeren.', 'error');
+          rootSaveFailed = true;
+        } else {
+          setLocalRootPath(localPath);
+          setPickedRootViaDialog(false);
+        }
       }
 
       if (settings) {
@@ -108,8 +122,11 @@ export function AppInfo() {
       }
 
       await fetchSettings();
-      setShowForm(false);
-      setClearStaffPin(false);
+      // Keep the editor open when the folder grant failed so Bladeren remains available.
+      if (!rootSaveFailed) {
+        setShowForm(false);
+        setClearStaffPin(false);
+      }
     } catch (error) {
       console.error('Error saving settings:', error);
       notify('Er is een fout opgetreden bij het opslaan van de gegevens', 'error');
@@ -173,15 +190,35 @@ export function AppInfo() {
                   <label className="block text-sm font-medium text-gray-300 mb-2">
                     Root Folder Path (voor PDF opslag)
                   </label>
-                  <input
-                    type="text"
-                    value={formData.root_folder_path}
-                    onChange={(e) => setFormData({ ...formData, root_folder_path: e.target.value })}
-                    placeholder="bijv. C:\HAL5\Facturen"
-                    className="w-full bg-dark-800 border border-dark-700 rounded-lg px-4 py-2 text-gray-100 focus:outline-none focus:ring-2 focus:ring-gold-500"
-                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={formData.root_folder_path}
+                      readOnly
+                      placeholder="Selecteer een folder"
+                      className="flex-1 bg-dark-800 border border-dark-700 rounded-lg px-4 py-2 text-gray-100 focus:outline-none focus:ring-2 focus:ring-gold-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.electronAPI?.selectFolder) {
+                          notify('Mapkiezer is alleen beschikbaar in de desktop applicatie', 'error');
+                          return;
+                        }
+                        const result = await window.electronAPI.selectFolder();
+                        if (result.success && result.path) {
+                          setFormData({ ...formData, root_folder_path: result.path });
+                          setPickedRootViaDialog(true);
+                        }
+                      }}
+                      className="flex items-center gap-2 bg-dark-800 text-gray-200 px-4 py-2 rounded-lg hover:bg-dark-700 transition-colors border border-dark-700"
+                    >
+                      <FolderOpen size={18} />
+                      Bladeren
+                    </button>
+                  </div>
                   <p className="text-xs text-gray-400 mt-1">
-                    Geef het pad op waar PDF facturen opgeslagen moeten worden
+                    Kies via Bladeren de map waar PDF facturen opgeslagen moeten worden
                   </p>
                 </div>
 

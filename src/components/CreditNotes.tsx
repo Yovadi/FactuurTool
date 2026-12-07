@@ -1,7 +1,7 @@
 import { notify } from '../utils/notify';
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
-import { getLocalRootFolderPath } from '../utils/localSettings';
+import { getLocalRootFolderPath, withTrustedRootFolder } from '../utils/localSettings';
 import { Plus, Eye, Trash2, Download, CreditCard as Edit, CreditCard as Edit2, FileText, CheckCircle } from 'lucide-react';
 import { CreditNotePreview } from './CreditNotePreview';
 import { CreditNoteApplications } from './CreditNoteApplications';
@@ -243,12 +243,8 @@ export function CreditNotes({ prefilledInvoiceData, onClearPrefilled }: CreditNo
       setInvoices(invoicesRes.data || []);
       setTenants(tenantsRes.data || []);
       setExternalCustomers(externalCustomersRes.data || []);
-      const csData = settingsRes.data || null;
-      if (csData) {
-        const localPath = await getLocalRootFolderPath();
-        if (localPath) csData.root_folder_path = localPath;
-      }
-      setCompanySettings(csData);
+      const localPath = await getLocalRootFolderPath();
+      setCompanySettings(withTrustedRootFolder(settingsRes.data || null, localPath));
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {

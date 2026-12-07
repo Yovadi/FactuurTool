@@ -3,10 +3,49 @@ const { autoUpdater } = require('electron-updater');
 const path = require('path');
 
 const fs = require('fs');
+const {
+  assertPathInsideRoot,
+  assertPathEqualsRoot,
+  normalizePathForCompare,
+} = require('./fsJail');
 
 let mainWindow;
 let previewWindow = null;
 let isManualUpdateCheck = false;
+// Last directory chosen via the native folder dialog. Required to change the invoices root
+// after the first bootstrap so the renderer cannot point the jail at an arbitrary path.
+let lastSelectedFolderPath = null;
+let lastSelectedFolderAt = 0;
+const SELECTED_FOLDER_TTL_MS = 2 * 60 * 1000;
+
+function takeValidSelectedFolder(candidatePath) {
+  if (!lastSelectedFolderPath) return false;
+  if (Date.now() - lastSelectedFolderAt > SELECTED_FOLDER_TTL_MS) {
+    lastSelectedFolderPath = null;
+    lastSelectedFolderAt = 0;
+    return false;
+  }
+  if (normalizePathForCompare(candidatePath) !== normalizePathForCompare(lastSelectedFolderPath)) {
+    return false;
+  }
+  lastSelectedFolderPath = null;
+  lastSelectedFolderAt = 0;
+  return true;
+}
+
+function getConfiguredInvoicesRoot() {
+  const settings = readLocalSettings();
+  const root = settings.root_folder_path;
+  if (!root || typeof root !== 'string') return null;
+  return path.resolve(root);
+}
+
+function getPreviousInvoicesRoot() {
+  const settings = readLocalSettings();
+  const root = settings.previous_root_folder_path;
+  if (!root || typeof root !== 'string') return null;
+  return path.resolve(root);
+}
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -273,10 +312,14 @@ ipcMain.handle('select-folder', async () => {
     });
 
     if (result.canceled) {
+      // Keep any earlier successful selection so the form can still save that path.
       return { success: false, canceled: true };
     }
 
-    return { success: true, path: result.filePaths[0] };
+    const selected = path.resolve(result.filePaths[0]);
+    lastSelectedFolderPath = selected;
+    lastSelectedFolderAt = Date.now();
+    return { success: true, path: selected };
   } catch (error) {
     console.error('Error selecting folder:', error);
     return { success: false, error: error.message };
@@ -285,27 +328,36 @@ ipcMain.handle('select-folder', async () => {
 
 ipcMain.handle('create-tenant-folder', async (event, rootPath, tenantName, category) => {
   try {
-    const fs = require('fs');
-
-    if (!rootPath || !tenantName) {
+    if (!tenantName) {
       return { success: false, error: 'Root path en tenant naam zijn verplicht' };
+    }
+
+    const invoicesRoot = getConfiguredInvoicesRoot();
+    const rootCheck = assertPathEqualsRoot(rootPath, invoicesRoot, 'Root path');
+    if (!rootCheck.ok) {
+      return { success: false, error: rootCheck.error };
     }
 
     const sanitizedName = tenantName.replace(/[<>:"/\\|?*]/g, '_');
     const categoryFolder = category || 'Huurders';
-    const tenantFolderPath = path.join(rootPath, categoryFolder, sanitizedName);
+    const tenantFolderPath = path.join(rootCheck.path, categoryFolder, sanitizedName);
+
+    const tenantCheck = assertPathInsideRoot(tenantFolderPath, invoicesRoot, 'Tenantmap');
+    if (!tenantCheck.ok) {
+      return { success: false, error: tenantCheck.error };
+    }
 
     const subFolders = categoryFolder === 'Externe huurders'
       ? ['1. Facturen', '2. Credit facturen', '3. Overige']
       : ['1. Huurcontract', '2. Facturen', '3. Credit facturen', '4. Overige'];
     for (const sub of subFolders) {
-      const subPath = path.join(tenantFolderPath, sub);
+      const subPath = path.join(tenantCheck.path, sub);
       if (!fs.existsSync(subPath)) {
         fs.mkdirSync(subPath, { recursive: true });
       }
     }
 
-    return { success: true, path: tenantFolderPath };
+    return { success: true, path: tenantCheck.path };
   } catch (error) {
     console.error('Error creating tenant folder:', error);
     return { success: false, error: error.message };
@@ -314,8 +366,6 @@ ipcMain.handle('create-tenant-folder', async (event, rootPath, tenantName, categ
 
 ipcMain.handle('save-pdf', async (event, pdfBuffer, folderPath, fileName) => {
   try {
-    const fs = require('fs');
-
     if (!folderPath || !fileName) {
       return { success: false, error: 'Folder path en bestandsnaam zijn verplicht' };
     }
@@ -324,24 +374,34 @@ ipcMain.handle('save-pdf', async (event, pdfBuffer, folderPath, fileName) => {
       return { success: false, error: 'PDF buffer is leeg' };
     }
 
+    const invoicesRoot = getConfiguredInvoicesRoot();
+    const folderCheck = assertPathInsideRoot(folderPath, invoicesRoot, 'Folder path');
+    if (!folderCheck.ok) {
+      return { success: false, error: folderCheck.error };
+    }
+
     const buffer = Buffer.from(pdfBuffer);
     if (buffer.length === 0) {
       return { success: false, error: 'PDF buffer is 0 bytes' };
     }
 
-    console.log(`[save-pdf] Saving ${fileName} (${buffer.length} bytes) to ${folderPath}`);
-
-    if (!fs.existsSync(folderPath)) {
-      fs.mkdirSync(folderPath, { recursive: true });
+    const sanitizedFileName = fileName.replace(/[<>:"/\\|?*]/g, '_');
+    const filePath = path.join(folderCheck.path, sanitizedFileName);
+    const fileCheck = assertPathInsideRoot(filePath, invoicesRoot, 'Bestandspad');
+    if (!fileCheck.ok) {
+      return { success: false, error: fileCheck.error };
     }
 
-    const sanitizedFileName = fileName.replace(/[<>:"/\\|?*]/g, '_');
-    const filePath = path.join(folderPath, sanitizedFileName);
+    console.log(`[save-pdf] Saving ${sanitizedFileName} (${buffer.length} bytes) to ${folderCheck.path}`);
 
-    fs.writeFileSync(filePath, buffer);
+    if (!fs.existsSync(folderCheck.path)) {
+      fs.mkdirSync(folderCheck.path, { recursive: true });
+    }
 
-    console.log(`[save-pdf] Successfully saved: ${filePath}`);
-    return { success: true, path: filePath };
+    fs.writeFileSync(fileCheck.path, buffer);
+
+    console.log(`[save-pdf] Successfully saved: ${fileCheck.path}`);
+    return { success: true, path: fileCheck.path };
   } catch (error) {
     console.error('[save-pdf] Error saving PDF:', error);
     return { success: false, error: error.message };
@@ -350,27 +410,41 @@ ipcMain.handle('save-pdf', async (event, pdfBuffer, folderPath, fileName) => {
 
 ipcMain.handle('rename-folder', async (event, oldPath, newPath) => {
   try {
-    const fs = require('fs');
-
     if (!oldPath || !newPath) {
       return { success: false, error: 'Oud en nieuw pad zijn verplicht' };
     }
 
-    if (!fs.existsSync(oldPath)) {
+    const invoicesRoot = getConfiguredInvoicesRoot();
+    const oldCheck = assertPathInsideRoot(oldPath, invoicesRoot, 'Oud pad');
+    if (!oldCheck.ok) {
+      return { success: false, error: oldCheck.error };
+    }
+
+    const newCheck = assertPathInsideRoot(newPath, invoicesRoot, 'Nieuw pad');
+    if (!newCheck.ok) {
+      return { success: false, error: newCheck.error };
+    }
+
+    if (!fs.existsSync(oldCheck.path)) {
       return { success: false, error: 'Bronmap bestaat niet', notFound: true };
     }
 
-    if (fs.existsSync(newPath)) {
+    if (fs.existsSync(newCheck.path)) {
       return { success: false, error: 'Doelmap bestaat al' };
     }
 
-    const targetParent = path.dirname(newPath);
-    if (!fs.existsSync(targetParent)) {
-      fs.mkdirSync(targetParent, { recursive: true });
+    const targetParent = path.dirname(newCheck.path);
+    const parentCheck = assertPathInsideRoot(targetParent, invoicesRoot, 'Doelmap');
+    if (!parentCheck.ok) {
+      return { success: false, error: parentCheck.error };
     }
 
-    fs.renameSync(oldPath, newPath);
-    return { success: true, path: newPath };
+    if (!fs.existsSync(parentCheck.path)) {
+      fs.mkdirSync(parentCheck.path, { recursive: true });
+    }
+
+    fs.renameSync(oldCheck.path, newCheck.path);
+    return { success: true, path: newCheck.path };
   } catch (error) {
     console.error('Error renaming folder:', error);
     return { success: false, error: error.message };
@@ -379,28 +453,43 @@ ipcMain.handle('rename-folder', async (event, oldPath, newPath) => {
 
 ipcMain.handle('move-all-folders', async (event, oldRootPath, newRootPath) => {
   try {
-    const fs = require('fs');
-
     if (!oldRootPath || !newRootPath) {
       return { success: false, error: 'Oud en nieuw rootpad zijn verplicht' };
     }
 
-    if (!fs.existsSync(oldRootPath)) {
+    const invoicesRoot = getConfiguredInvoicesRoot();
+    const previousRoot = getPreviousInvoicesRoot();
+
+    const newCheck = assertPathEqualsRoot(newRootPath, invoicesRoot, 'Nieuw rootpad');
+    if (!newCheck.ok) {
+      return { success: false, error: newCheck.error };
+    }
+
+    if (!previousRoot) {
+      return { success: false, error: 'Geen vorige facturenmap bekend voor verplaatsing' };
+    }
+
+    const oldCheck = assertPathEqualsRoot(oldRootPath, previousRoot, 'Oud rootpad');
+    if (!oldCheck.ok) {
+      return { success: false, error: oldCheck.error };
+    }
+
+    if (!fs.existsSync(oldCheck.path)) {
       return { success: false, error: 'Oud rootpad bestaat niet', notFound: true };
     }
 
-    if (!fs.existsSync(newRootPath)) {
-      fs.mkdirSync(newRootPath, { recursive: true });
+    if (!fs.existsSync(newCheck.path)) {
+      fs.mkdirSync(newCheck.path, { recursive: true });
     }
 
-    const entries = fs.readdirSync(oldRootPath, { withFileTypes: true });
+    const entries = fs.readdirSync(oldCheck.path, { withFileTypes: true });
     const moved = [];
     const failed = [];
 
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        const srcPath = path.join(oldRootPath, entry.name);
-        const destPath = path.join(newRootPath, entry.name);
+        const srcPath = path.join(oldCheck.path, entry.name);
+        const destPath = path.join(newCheck.path, entry.name);
 
         try {
           if (!fs.existsSync(destPath)) {
@@ -433,8 +522,50 @@ ipcMain.handle('get-local-setting', async (event, key) => {
 
 ipcMain.handle('set-local-setting', async (event, key, value) => {
   try {
+    if (typeof key !== 'string' || !key) {
+      return { success: false, error: 'Ongeldige sleutel' };
+    }
+
     const settings = readLocalSettings();
-    settings[key] = value;
+
+    if (key === 'root_folder_path') {
+      const next = typeof value === 'string' ? value.trim() : '';
+      if (!next) {
+        return { success: false, error: 'Facturenmap wissen via IPC is niet toegestaan' };
+      }
+
+      const resolvedNext = path.resolve(next);
+      const prev = typeof settings.root_folder_path === 'string' ? settings.root_folder_path.trim() : '';
+      const matchesCurrent =
+        !!prev && normalizePathForCompare(prev) === normalizePathForCompare(resolvedNext);
+      // Consumes a fresh dialog selection (TTL) so a stale Bladeren path cannot retarget later.
+      const matchesDialog = takeValidSelectedFolder(resolvedNext);
+
+      // Initial set and every change must come from the native folder dialog (or be a
+      // no-op write of the already-trusted current root). No renderer-supplied bootstrap.
+      if (!matchesCurrent && !matchesDialog) {
+        return {
+          success: false,
+          error: 'Facturenmap mag alleen via de mapkiezer worden ingesteld',
+        };
+      }
+
+      if (
+        prev &&
+        matchesDialog &&
+        normalizePathForCompare(prev) !== normalizePathForCompare(resolvedNext)
+      ) {
+        settings.previous_root_folder_path = path.resolve(prev);
+      }
+
+      settings.root_folder_path = resolvedNext;
+    } else if (key === 'previous_root_folder_path') {
+      // Only main-process root changes may update the move allowlist.
+      return { success: false, error: 'Sleutel is niet schrijfbaar via IPC' };
+    } else {
+      settings[key] = value;
+    }
+
     writeLocalSettings(settings);
     return { success: true };
   } catch (error) {
@@ -444,13 +575,13 @@ ipcMain.handle('set-local-setting', async (event, key, value) => {
 
 ipcMain.handle('list-invoices-on-disk', async (event, rootPath) => {
   try {
-    const fs = require('fs');
-
-    if (!rootPath) {
-      return { success: false, error: 'Root path is verplicht' };
+    const invoicesRoot = getConfiguredInvoicesRoot();
+    const rootCheck = assertPathEqualsRoot(rootPath, invoicesRoot, 'Root path');
+    if (!rootCheck.ok) {
+      return { success: false, error: rootCheck.error };
     }
 
-    if (!fs.existsSync(rootPath)) {
+    if (!fs.existsSync(rootCheck.path)) {
       return { success: true, files: [] };
     }
 
@@ -485,7 +616,7 @@ ipcMain.handle('list-invoices-on-disk', async (event, rootPath) => {
       }
     };
 
-    scanDirectory(rootPath, 0, {});
+    scanDirectory(rootCheck.path, 0, {});
 
     return { success: true, files };
   } catch (error) {

@@ -12,6 +12,7 @@ export function CompanySettings() {
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'company' | 'building'>('company');
   const [localRootPath, setLocalRootPath] = useState<string | null>(null);
+  const [pickedRootViaDialog, setPickedRootViaDialog] = useState(false);
   const [clearStaffPin, setClearStaffPin] = useState(false);
 
   const isElectron = !!(window as any).electronAPI;
@@ -114,30 +115,52 @@ export function CompanySettings() {
       }
     }
 
-    if (newRootPath) {
-      await setLocalRootFolderPath(newRootPath);
-      setLocalRootPath(newRootPath);
-    }
+    let rootSaveFailed = false;
+    const sameAsTrustedLocal = !!localRootPath && localRootPath === newRootPath;
+    const shouldPersistRoot =
+      !!newRootPath &&
+      (sameAsTrustedLocal || pickedRootViaDialog || (!!localRootPath && localRootPath !== newRootPath));
 
-    if (oldRootPath && newRootPath && oldRootPath !== newRootPath && window.electronAPI?.moveAllFolders) {
+    if (shouldPersistRoot && oldRootPath && newRootPath && oldRootPath !== newRootPath && localRootPath && window.electronAPI?.moveAllFolders) {
       try {
-        const result = await window.electronAPI.moveAllFolders(oldRootPath, newRootPath);
-        if (result.success) {
-          const movedCount = result.moved?.length || 0;
-          const failedCount = result.failed?.length || 0;
-          if (failedCount > 0) {
-            console.warn(`Map verplaatsing: ${movedCount} verplaatst, ${failedCount} mislukt`, result.failed);
+        // New root must come from the folder dialog; previous_root is recorded by main.
+        const switched = await setLocalRootFolderPath(newRootPath);
+        if (!switched) {
+          console.error('New invoices root was rejected; choose the folder via Bladeren');
+          rootSaveFailed = true;
+        } else {
+          setLocalRootPath(newRootPath);
+          setPickedRootViaDialog(false);
+
+          const result = await window.electronAPI.moveAllFolders(oldRootPath, newRootPath);
+          if (result.success) {
+            const movedCount = result.moved?.length || 0;
+            const failedCount = result.failed?.length || 0;
+            if (failedCount > 0) {
+              console.warn(`Map verplaatsing: ${movedCount} verplaatst, ${failedCount} mislukt`, result.failed);
+            }
+          } else if (!result.notFound) {
+            console.error('Error moving folders:', result.error);
           }
-        } else if (!result.notFound) {
-          console.error('Error moving folders:', result.error);
         }
       } catch (moveErr) {
         console.error('Error moving folders:', moveErr);
       }
+    } else if (shouldPersistRoot && newRootPath) {
+      const saved = await setLocalRootFolderPath(newRootPath);
+      if (!saved) {
+        console.error('Invoices root was rejected; choose the folder via Bladeren');
+        rootSaveFailed = true;
+      } else {
+        setLocalRootPath(newRootPath);
+        setPickedRootViaDialog(false);
+      }
     }
 
-    setClearStaffPin(false);
-    setShowForm(false);
+    if (!rootSaveFailed) {
+      setClearStaffPin(false);
+      setShowForm(false);
+    }
   };
 
   const handleEdit = () => {
@@ -166,6 +189,7 @@ export function CompanySettings() {
         building_notes: settings.building_notes || '',
       });
     }
+    setPickedRootViaDialog(false);
     setClearStaffPin(false);
     setShowForm(true);
   };
@@ -194,6 +218,7 @@ export function CompanySettings() {
       meter_cabinet_info: '',
       building_notes: '',
     });
+    setPickedRootViaDialog(false);
     setClearStaffPin(false);
     setShowForm(false);
   };
@@ -203,6 +228,7 @@ export function CompanySettings() {
       const result = await window.electronAPI.selectFolder();
       if (result.success && result.path) {
         setFormData({ ...formData, root_folder_path: result.path });
+        setPickedRootViaDialog(true);
       }
     } else {
       console.warn('Folder selectie is alleen beschikbaar in de desktop applicatie');
