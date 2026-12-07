@@ -137,6 +137,7 @@ requestGate('https://example.test', 'anon', 'staff-session', '1234', asFetch(new
 
 const safeSql = readFileSync(new URL('../../supabase/migrations/20261118010000_access_gate_tables.sql', import.meta.url), 'utf8');
 const lockSql = readFileSync(new URL('../../supabase/migrations/20261118020000_close_anon_access.sql', import.meta.url), 'utf8');
+const pinHardeningSql = readFileSync(new URL('../../supabase/migrations/20261207120000_pin_hardening_client_rate_limit.sql', import.meta.url), 'utf8');
 assert.match(safeSql, /access_gate_secrets/);
 assert.match(safeSql, /ENABLE ROW LEVEL SECURITY/);
 assert.doesNotMatch(safeSql, /CREATE POLICY/);
@@ -149,6 +150,8 @@ for (const table of ['access_gate_secrets', 'booker_credentials', 'pin_attempts'
 assert.match(lockSql, /Staff full access/);
 assert.match(lockSql, /''staff''/);
 assert.match(lockSql, /Meeting Room/);
+assert.match(pinHardeningSql, /client_key/);
+assert.match(pinHardeningSql, /idx_pin_attempts_client_key_created_at/);
 
 const bookingPage = readFileSync(new URL('../../public/booking.html', import.meta.url), 'utf8');
 const ownAt = bookingPage.indexOf('const isOwnBooking');

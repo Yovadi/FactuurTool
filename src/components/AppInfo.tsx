@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { supabase, type CompanySettings } from '../lib/supabase';
 import { Settings, Edit2, FolderOpen, RefreshCw, Info, Package, Download } from 'lucide-react';
 import { getLocalRootFolderPath, setLocalRootFolderPath } from '../utils/localSettings';
+import { pinIsSet, resolvePinWrite } from '../utils/pinCrypto';
 import { createSettingsBackup, downloadSettingsBackupFile } from '../utils/settingsBackup';
 
 export function AppInfo() {
@@ -21,6 +22,7 @@ export function AppInfo() {
     staff_pin_code: '',
     calendar_sync_enabled: false,
   });
+  const [clearStaffPin, setClearStaffPin] = useState(false);
 
   useEffect(() => {
     fetchSettings();
@@ -66,10 +68,11 @@ export function AppInfo() {
         root_folder_path: localRootPath || settings.root_folder_path || '',
         test_mode: settings.test_mode || false,
         test_date: settings.test_date || '',
-        staff_pin_code: settings.staff_pin_code || '',
+        staff_pin_code: '',
         calendar_sync_enabled: settings.calendar_sync_enabled || false,
       });
     }
+    setClearStaffPin(false);
     setShowForm(true);
   };
 
@@ -77,7 +80,12 @@ export function AppInfo() {
     e.preventDefault();
 
     try {
-      const { root_folder_path: localPath, ...dbFormData } = formData;
+      const { root_folder_path: localPath, staff_pin_code: pinInput, ...rest } = formData;
+      const staffPin = await resolvePinWrite('staff', pinInput, settings?.staff_pin_code, clearStaffPin);
+      const dbFormData = {
+        ...rest,
+        ...(staffPin !== undefined ? { staff_pin_code: staffPin } : {}),
+      };
 
       if (localPath) {
         await setLocalRootFolderPath(localPath);
@@ -94,13 +102,14 @@ export function AppInfo() {
       } else {
         const { error } = await supabase
           .from('company_settings')
-          .insert([dbFormData]);
+          .insert([{ ...dbFormData, staff_pin_code: staffPin ?? null }]);
 
         if (error) throw error;
       }
 
       await fetchSettings();
       setShowForm(false);
+      setClearStaffPin(false);
     } catch (error) {
       console.error('Error saving settings:', error);
       notify('Er is een fout opgetreden bij het opslaan van de gegevens', 'error');
@@ -193,15 +202,36 @@ export function AppInfo() {
 
                 <div className="border-t border-dark-700 pt-4">
                   <label className="block text-sm font-medium text-gray-300 mb-2">Personeels-PIN (optioneel, max 8 cijfers)</label>
+                  {pinIsSet(settings?.staff_pin_code) && (
+                    <p className="text-xs text-green-400 mb-2">Er is al een personeels-PIN ingesteld (niet zichtbaar).</p>
+                  )}
                   <input
                     type="password"
                     inputMode="numeric"
                     value={formData.staff_pin_code}
-                    onChange={(e) => setFormData({ ...formData, staff_pin_code: e.target.value.replace(/\D/g, '').slice(0, 8) })}
+                    onChange={(e) => {
+                      setClearStaffPin(false);
+                      setFormData({ ...formData, staff_pin_code: e.target.value.replace(/\D/g, '').slice(0, 8) });
+                    }}
                     className="w-full bg-dark-800 border border-dark-700 rounded-lg px-4 py-2 text-gray-100 focus:outline-none focus:ring-2 focus:ring-gold-500"
-                    placeholder="Leeg = geen lockscreen"
+                    placeholder={pinIsSet(settings?.staff_pin_code) ? 'Nieuwe PIN of leeg laten' : 'Leeg = geen lockscreen'}
+                    disabled={clearStaffPin}
                   />
-                  <p className="text-xs text-gray-400 mt-1">Als deze is ingevuld, vraagt de app bij het openen om deze PIN. Bestaande 4-cijferige boekingscodes blijven werken.</p>
+                  {pinIsSet(settings?.staff_pin_code) && (
+                    <label className="mt-2 flex items-center gap-2 text-xs text-gray-400">
+                      <input
+                        type="checkbox"
+                        checked={clearStaffPin}
+                        onChange={(e) => {
+                          setClearStaffPin(e.target.checked);
+                          if (e.target.checked) setFormData({ ...formData, staff_pin_code: '' });
+                        }}
+                        className="w-4 h-4 bg-dark-800 border-dark-700 rounded"
+                      />
+                      Personeels-PIN wissen
+                    </label>
+                  )}
+                  <p className="text-xs text-gray-400 mt-1">Nieuwe cijfers worden gehasht opgeslagen. Laat leeg om de huidige PIN te behouden.</p>
                 </div>
 
                 <label className="flex items-center gap-2 text-sm font-medium text-gray-300">
@@ -232,7 +262,10 @@ export function AppInfo() {
               <div className="flex justify-end gap-3 pt-4 border-t border-dark-700">
                 <button
                   type="button"
-                  onClick={() => setShowForm(false)}
+                  onClick={() => {
+                    setShowForm(false);
+                    setClearStaffPin(false);
+                  }}
                   className="px-4 py-2 text-gray-300 hover:text-gray-100 transition-colors"
                 >
                   Annuleren
