@@ -2775,9 +2775,23 @@
     </div>
 
     <script>
-        // Initialize Supabase
-        const SUPABASE_URL = 'https://qlvndvpxhqmjljjpehkn.supabase.co';
-        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsdm5kdnB4aHFtamxqanBlaGtuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA5MjI1MzQsImV4cCI6MjA3NjQ5ODUzNH0.q1Kel_GCQqUx2J5Nd9WFOVz7okodFPcoAJkKL6YVkUk';
+        // Injected at Netlify deploy from VITE_SUPABASE_* env vars (see scripts/prepare-booking-public.mjs).
+        // Placeholders must never ship live; fail closed if missing.
+        const SUPABASE_URL = '__VITE_SUPABASE_URL__';
+        const SUPABASE_ANON_KEY = '__VITE_SUPABASE_ANON_KEY__';
+        const supabaseEnvReady =
+            SUPABASE_URL &&
+            SUPABASE_ANON_KEY &&
+            !SUPABASE_URL.includes('__VITE_SUPABASE_') &&
+            !SUPABASE_ANON_KEY.includes('__VITE_SUPABASE_');
+        if (!supabaseEnvReady) {
+            document.body.innerHTML =
+                '<main style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:1.5rem;color:#111;">' +
+                '<h1 style="font-size:1.25rem;margin:0 0 0.75rem;">Boekingspagina niet geconfigureerd</h1>' +
+                '<p style="margin:0;line-height:1.5;">Supabase omgevingsvariabelen ontbreken. Stel <code>VITE_SUPABASE_URL</code> en <code>VITE_SUPABASE_ANON_KEY</code> in bij Netlify en deploy opnieuw.</p>' +
+                '</main>';
+            throw new Error('VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY missing for booking page');
+        }
         const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
             auth: { storage: window.sessionStorage, persistSession: true, autoRefreshToken: true }
         });

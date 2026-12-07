@@ -1,6 +1,16 @@
 import { useState, useEffect } from 'react';
-import { supabase, type CompanySettings } from '../lib/supabase';
+import { supabase, supabaseAnonKey, supabaseConfigError, supabaseUrl, type CompanySettings } from '../lib/supabase';
 import { Eye, EyeOff, CheckCircle2, XCircle, Loader2, Mail, Send, Cloud, Zap, HardDrive, FolderUp, Sparkles } from 'lucide-react';
+
+function requireSupabaseEnv(): { url: string; anonKey: string } {
+  if (!supabaseUrl || !supabaseAnonKey || supabaseConfigError) {
+    throw new Error(
+      supabaseConfigError ||
+        'Supabase omgevingsvariabelen ontbreken (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).'
+    );
+  }
+  return { url: supabaseUrl, anonKey: supabaseAnonKey };
+}
 
 export function Integrations() {
   const [settings, setSettings] = useState<CompanySettings | null>(null);
@@ -152,14 +162,13 @@ export function Integrations() {
     setTestSmtpResult(null);
 
     try {
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://qlvndvpxhqmjljjpehkn.supabase.co';
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsdm5kdnB4aHFtamxqanBlaGtuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA5MjI1MzQsImV4cCI6MjA3NjQ5ODUzNH0.q1Kel_GCQqUx2J5Nd9WFOVz7okodFPcoAJkKL6YVkUk';
+      const { url, anonKey } = requireSupabaseEnv();
 
-      const response = await fetch(`${supabaseUrl}/functions/v1/smtp-send`, {
+      const response = await fetch(`${url}/functions/v1/smtp-send`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${supabaseAnonKey}`,
+          'Authorization': `Bearer ${anonKey}`,
         },
         body: JSON.stringify({
           action: 'test',
@@ -200,8 +209,11 @@ export function Integrations() {
           dispatchEmailChange(updated);
         }
       }
-    } catch {
-      setTestSmtpResult({ success: false, message: 'Fout bij het testen van de SMTP verbinding' });
+    } catch (error) {
+      setTestSmtpResult({
+        success: false,
+        message: error instanceof Error ? error.message : 'Fout bij het testen van de SMTP verbinding',
+      });
     } finally {
       setTestSmtpLoading(false);
     }
@@ -213,14 +225,13 @@ export function Integrations() {
     setTestGraphResult(null);
 
     try {
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://qlvndvpxhqmjljjpehkn.supabase.co';
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsdm5kdnB4aHFtamxqanBlaGtuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA5MjI1MzQsImV4cCI6MjA3NjQ5ODUzNH0.q1Kel_GCQqUx2J5Nd9WFOVz7okodFPcoAJkKL6YVkUk';
+      const { url, anonKey } = requireSupabaseEnv();
 
-      const response = await fetch(`${supabaseUrl}/functions/v1/graph-send`, {
+      const response = await fetch(`${url}/functions/v1/graph-send`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${supabaseAnonKey}`,
+          'Authorization': `Bearer ${anonKey}`,
         },
         body: JSON.stringify({
           action: 'test',
@@ -260,8 +271,11 @@ export function Integrations() {
           dispatchEmailChange(updated);
         }
       }
-    } catch {
-      setTestGraphResult({ success: false, message: 'Fout bij het testen van de Graph API verbinding' });
+    } catch (error) {
+      setTestGraphResult({
+        success: false,
+        message: error instanceof Error ? error.message : 'Fout bij het testen van de Graph API verbinding',
+      });
     } finally {
       setTestGraphLoading(false);
     }
@@ -296,14 +310,13 @@ export function Integrations() {
     setTestResendResult(null);
 
     try {
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://qlvndvpxhqmjljjpehkn.supabase.co';
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFsdm5kdnB4aHFtamxqanBlaGtuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA5MjI1MzQsImV4cCI6MjA3NjQ5ODUzNH0.q1Kel_GCQqUx2J5Nd9WFOVz7okodFPcoAJkKL6YVkUk';
+      const { url, anonKey } = requireSupabaseEnv();
 
-      const response = await fetch(`${supabaseUrl}/functions/v1/resend-send`, {
+      const response = await fetch(`${url}/functions/v1/resend-send`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${supabaseAnonKey}`,
+          'Authorization': `Bearer ${anonKey}`,
         },
         body: JSON.stringify({
           action: 'test',
@@ -341,8 +354,11 @@ export function Integrations() {
           dispatchEmailChange(updated);
         }
       }
-    } catch {
-      setTestResendResult({ success: false, message: 'Fout bij het testen van de Resend verbinding' });
+    } catch (error) {
+      setTestResendResult({
+        success: false,
+        message: error instanceof Error ? error.message : 'Fout bij het testen van de Resend verbinding',
+      });
     } finally {
       setTestResendLoading(false);
     }
@@ -375,14 +391,13 @@ export function Integrations() {
     setTestOnedriveResult(null);
 
     try {
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+      const { url, anonKey } = requireSupabaseEnv();
 
-      const response = await fetch(`${supabaseUrl}/functions/v1/onedrive-upload`, {
+      const response = await fetch(`${url}/functions/v1/onedrive-upload`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${supabaseAnonKey}`,
+          'Authorization': `Bearer ${anonKey}`,
         },
         body: JSON.stringify({
           action: 'test',
@@ -403,8 +418,11 @@ export function Integrations() {
       } else {
         setTestOnedriveResult({ success: false, message: result.error || 'Verbinding mislukt.' });
       }
-    } catch {
-      setTestOnedriveResult({ success: false, message: 'Fout bij het testen van de OneDrive verbinding' });
+    } catch (error) {
+      setTestOnedriveResult({
+        success: false,
+        message: error instanceof Error ? error.message : 'Fout bij het testen van de OneDrive verbinding',
+      });
     } finally {
       setTestOnedriveLoading(false);
     }
