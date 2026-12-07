@@ -9,6 +9,11 @@ export type IndexationSpace = {
   price_per_sqm: number;
   space_type?: string | null;
   square_footage?: number | null;
+  /**
+   * When true, month rent is recomputed from raised €/m² × m² (halls etc.).
+   * When false, month rent and "rate" are fixed amounts multiplied by the %.
+   */
+  recompute_from_rate?: boolean;
   /** When true, office_spaces.rate_per_sqm currently drives invoices and must be raised too */
   sync_office_rate?: boolean;
 };
@@ -43,7 +48,15 @@ export type IndexationOfficeSpace = {
   space_type?: string | null;
   square_footage?: number | string | null;
   diversen_calculation?: string | null;
+  is_shared?: boolean | null;
 } | null | undefined;
+
+function isFixedAmountDiversen(officeSpace: IndexationOfficeSpace): boolean {
+  if (officeSpace?.space_type !== 'diversen') return false;
+  const calc = officeSpace.diversen_calculation;
+  // fixed (or legacy null) stores the euro fee in square_footage; quantity_price stores qty×price with no m².
+  return !calc || calc === 'fixed' || calc === 'quantity_price';
+}
 
 /**
  * Amounts indexation must raise: the same exclusive rate/month that invoices use.
@@ -60,11 +73,8 @@ export function effectiveIndexationSpace(
 ): IndexationSpace {
   const storedRate = Number(leaseSpace.price_per_sqm) || 0;
   const storedMonthly = Number(leaseSpace.monthly_rent) || 0;
-  const fixedDiversen =
-    officeSpace?.space_type === 'diversen' &&
-    (!officeSpace.diversen_calculation || officeSpace.diversen_calculation === 'fixed');
 
-  if (fixedDiversen) {
+  if (isFixedAmountDiversen(officeSpace)) {
     const monthly = storedRate || storedMonthly;
     return {
       id: leaseSpace.id,
@@ -72,7 +82,9 @@ export function effectiveIndexationSpace(
       monthly_rent: monthly,
       price_per_sqm: monthly,
       space_type: officeSpace?.space_type || null,
-      square_footage: Number(officeSpace?.square_footage) || 0,
+      // Never pass the euro fee / empty area into rate×m² recompute.
+      square_footage: 0,
+      recompute_from_rate: false,
       sync_office_rate: false,
     };
   }
@@ -81,19 +93,21 @@ export function effectiveIndexationSpace(
   const rate = live > 0 ? live : storedRate;
   const squareFootage = Number(officeSpace?.square_footage) || 0;
   const monthly =
-    rate > 0
+    rate > 0 && squareFootage > 0
       ? monthlyRentFromRate(officeSpace?.space_type || undefined, squareFootage, rate)
-      : storedMonthly;
+      : storedMonthly || storedRate;
 
   return {
     id: leaseSpace.id,
     space_id: leaseSpace.space_id,
     monthly_rent: monthly,
-    price_per_sqm: rate,
+    price_per_sqm: rate > 0 ? rate : monthly,
     space_type: officeSpace?.space_type || null,
     square_footage: squareFootage,
-    // Live room rate wins in billedCatalogRent — raise it or invoices stay on the old price.
-    sync_office_rate: live > 0,
+    recompute_from_rate: rate > 0 && squareFootage > 0,
+    // Live room rate wins in billedCatalogRent — but never bump a shared room:
+    // other leases on the same space would inherit the raise without their own Doorvoeren.
+    sync_office_rate: live > 0 && !officeSpace?.is_shared,
   };
 }
 
@@ -111,9 +125,8 @@ export function pendingIndexation(
         const oldRate = roundMoney(space.price_per_sqm);
         const newRate = roundMoney((Number(space.price_per_sqm) || 0) * multiplier);
         const oldRent = roundMoney(space.monthly_rent);
-        // Prefer recomputing month rent from the raised €/m² so halls match invoice math.
         const recomputed =
-          newRate > 0 && (Number(space.square_footage) || 0) > 0
+          space.recompute_from_rate && newRate > 0 && (Number(space.square_footage) || 0) > 0
             ? monthlyRentFromRate(space.space_type || undefined, Number(space.square_footage) || 0, newRate)
             : roundMoney((Number(space.monthly_rent) || 0) * multiplier);
         return {

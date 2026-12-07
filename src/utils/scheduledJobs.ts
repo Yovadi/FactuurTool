@@ -309,7 +309,7 @@ const applyRentIndexation = async (job: ScheduledJob) => {
     const { data: leases } = await supabase
       .from('leases')
       .select(
-        'id, tenant_id, last_indexation_at, tenant:tenants(company_name), lease_spaces(id, space_id, monthly_rent, price_per_sqm, space:office_spaces(rate_per_sqm, space_type, square_footage, diversen_calculation))'
+        'id, tenant_id, last_indexation_at, tenant:tenants(company_name), lease_spaces(id, space_id, monthly_rent, price_per_sqm, space:office_spaces(rate_per_sqm, space_type, square_footage, diversen_calculation, is_shared))'
       )
       .eq('status', 'active')
       .eq('lease_type', 'full_time');

@@ -13,12 +13,13 @@ function tenantName(row: { tenant?: { company_name?: string } | { company_name?:
   return tenant?.company_name || 'Onbekende huurder';
 }
 
+const LEASE_INDEXATION_SELECT =
+  'id, tenant_id, last_indexation_at, tenant:tenants(company_name), lease_spaces(id, space_id, monthly_rent, price_per_sqm, space:office_spaces(rate_per_sqm, space_type, square_footage, diversen_calculation, is_shared))';
+
 async function loadLeases(): Promise<IndexationLease[]> {
   const { data, error } = await supabase
     .from('leases')
-    .select(
-      'id, tenant_id, last_indexation_at, tenant:tenants(company_name), lease_spaces(id, space_id, monthly_rent, price_per_sqm, space:office_spaces(rate_per_sqm, space_type, square_footage, diversen_calculation))'
-    )
+    .select(LEASE_INDEXATION_SELECT)
     .eq('status', 'active')
     .eq('lease_type', 'full_time');
 
@@ -81,6 +82,14 @@ export async function applyPendingIndexation(percentage: number): Promise<Indexa
   let historySaved = true;
 
   for (const lease of pending) {
+    // Claim the lease before touching rates. If a later write fails, retry must not
+    // raise office_spaces.rate_per_sqm again (invoices follow that live rate).
+    const { error: leaseError } = await supabase
+      .from('leases')
+      .update({ last_indexation_at: today })
+      .eq('id', lease.leaseId);
+    if (leaseError) throw leaseError;
+
     for (const line of lease.lines) {
       const { error } = await supabase
         .from('lease_spaces')
@@ -90,20 +99,16 @@ export async function applyPendingIndexation(percentage: number): Promise<Indexa
 
       // Invoices read office_spaces.rate_per_sqm first (see billedCatalogRent). Without this,
       // bedrijfsruimte/kantoor raises look applied in Automatiseringen but stay old on facturen.
+      // Guard on oldRate so a manual retry cannot compound if last_indexation_at was cleared.
       if (line.syncOfficeRate && line.spaceId) {
         const { error: officeError } = await supabase
           .from('office_spaces')
           .update({ rate_per_sqm: line.newRate })
-          .eq('id', line.spaceId);
+          .eq('id', line.spaceId)
+          .eq('rate_per_sqm', line.oldRate);
         if (officeError) throw officeError;
       }
     }
-
-    const { error: leaseError } = await supabase
-      .from('leases')
-      .update({ last_indexation_at: today })
-      .eq('id', lease.leaseId);
-    if (leaseError) throw leaseError;
 
     const { error: historyError } = await supabase.from('rent_indexation_history').insert({
       lease_id: lease.leaseId,

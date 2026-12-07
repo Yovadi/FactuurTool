@@ -9,7 +9,7 @@ const preview = pendingIndexation(
       id: 'lease-1',
       tenantName: 'TrackLab',
       last_indexation_at: null,
-      spaces: [{ id: 'a', monthly_rent: 1000, price_per_sqm: 10, sync_office_rate: true, space_id: 'os-a' }],
+      spaces: [{ id: 'a', monthly_rent: 1000, price_per_sqm: 10, sync_office_rate: true, space_id: 'os-a', recompute_from_rate: false }],
     },
     {
       id: 'lease-2',
@@ -33,12 +33,13 @@ assert.equal(openInvoiceAmount(1000, 200, 300), 500);
 assert.equal(openInvoiceAmount(100, 80, 30), 0);
 
 // Bedrijfsruimte Hal 4 fixture: annual €37.50/m², 352 m² → €1.100/maand exclusive.
-const halOffice = { space_type: 'bedrijfsruimte', square_footage: 352, rate_per_sqm: 37.5 };
+const halOffice = { space_type: 'bedrijfsruimte', square_footage: 352, rate_per_sqm: 37.5, is_shared: false };
 const halLease = { id: 'ls-hal4', space_id: 'os-hal4', monthly_rent: 1100, price_per_sqm: 37.5 };
 const effective = effectiveIndexationSpace(halLease, halOffice);
 assert.equal(effective.price_per_sqm, 37.5);
 assert.equal(effective.monthly_rent, 1100);
 assert.equal(effective.sync_office_rate, true);
+assert.equal(effective.recompute_from_rate, true);
 
 const raised = pendingIndexation(
   [{ id: 'lease-hal', tenantName: 'TrackLab', spaces: [effective] }],
@@ -62,18 +63,69 @@ assert.equal(afterOfficeSync.rate, 38.63);
 // Prefer live office rate when lease_spaces drifted behind.
 const drifted = effectiveIndexationSpace(
   { id: 'ls-2', space_id: 'os-2', monthly_rent: 1000, price_per_sqm: 30 },
-  { space_type: 'bedrijfsruimte', square_footage: 352, rate_per_sqm: 37.5 }
+  { space_type: 'bedrijfsruimte', square_footage: 352, rate_per_sqm: 37.5, is_shared: false }
 );
 assert.equal(drifted.price_per_sqm, 37.5);
 assert.equal(drifted.monthly_rent, 1100);
 assert.equal(drifted.sync_office_rate, true);
 
-// Fixed diversen stays on lease storage; do not touch office rate_per_sqm.
-const diversen = effectiveIndexationSpace(
+// Fixed diversen: square_footage is the euro fee, not m² — raise by % only, never fee × rate.
+const fixedDiversen = effectiveIndexationSpace(
   { id: 'ls-d', space_id: 'os-d', monthly_rent: 50, price_per_sqm: 50 },
-  { space_type: 'diversen', diversen_calculation: 'fixed', rate_per_sqm: null }
+  { space_type: 'diversen', diversen_calculation: 'fixed', square_footage: 50, rate_per_sqm: null, is_shared: false }
 );
-assert.equal(diversen.sync_office_rate, false);
-assert.equal(diversen.monthly_rent, 50);
+assert.equal(fixedDiversen.sync_office_rate, false);
+assert.equal(fixedDiversen.recompute_from_rate, false);
+assert.equal(fixedDiversen.square_footage, 0);
+assert.equal(fixedDiversen.monthly_rent, 50);
+const fixedRaised = pendingIndexation(
+  [{ id: 'lease-fixed', tenantName: 'Parkeren', spaces: [fixedDiversen] }],
+  3,
+  '2026-01-01'
+);
+assert.equal(fixedRaised[0].lines[0].oldRent, 50);
+assert.equal(fixedRaised[0].lines[0].newRent, 51.5);
+assert.equal(fixedRaised[0].lines[0].newRate, 51.5);
+assert.equal(fixedRaised[0].lines[0].syncOfficeRate, false);
+
+// quantity_price diversen: monthly total in price_per_sqm, empty square_footage — must not become 0.
+const qtyDiversen = effectiveIndexationSpace(
+  { id: 'ls-q', space_id: 'os-q', monthly_rent: 120, price_per_sqm: 120 },
+  {
+    space_type: 'diversen',
+    diversen_calculation: 'quantity_price',
+    square_footage: null,
+    rate_per_sqm: null,
+    is_shared: false,
+  }
+);
+assert.equal(qtyDiversen.monthly_rent, 120);
+assert.equal(qtyDiversen.recompute_from_rate, false);
+assert.equal(qtyDiversen.sync_office_rate, false);
+const qtyRaised = pendingIndexation(
+  [{ id: 'lease-qty', tenantName: 'Opslag', spaces: [qtyDiversen] }],
+  10,
+  '2026-01-01'
+);
+assert.equal(qtyRaised[0].lines[0].oldRent, 120);
+assert.equal(qtyRaised[0].lines[0].newRent, 132);
+assert.equal(qtyRaised[0].lines[0].newRate, 132);
+
+// Shared room with live rate: still index the lease line, but do not sync office_spaces.
+const shared = effectiveIndexationSpace(
+  { id: 'ls-s', space_id: 'os-shared', monthly_rent: 200, price_per_sqm: 10 },
+  { space_type: 'diversen', diversen_calculation: 'per_sqm', square_footage: 20, rate_per_sqm: 10, is_shared: true }
+);
+assert.equal(shared.monthly_rent, 200);
+assert.equal(shared.recompute_from_rate, true);
+assert.equal(shared.sync_office_rate, false);
+const sharedRaised = pendingIndexation(
+  [{ id: 'lease-shared', tenantName: 'Deel', spaces: [shared] }],
+  5,
+  '2026-01-01'
+);
+assert.equal(sharedRaised[0].lines[0].newRent, 210);
+assert.equal(sharedRaised[0].lines[0].newRate, 10.5);
+assert.equal(sharedRaised[0].lines[0].syncOfficeRate, false);
 
 console.log('rentIndexation.test.ts ok');
