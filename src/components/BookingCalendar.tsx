@@ -48,7 +48,6 @@ type Tenant = {
   id: string;
   name: string;
   company_name: string;
-  booking_pin_code?: string;
   vat_rate?: number;
 };
 
@@ -56,7 +55,6 @@ type ExternalCustomer = {
   id: string;
   company_name: string;
   contact_name: string;
-  booking_pin_code?: string;
   vat_rate?: number;
 };
 
@@ -330,11 +328,11 @@ export function BookingCalendar({ onBookingChange, loggedInTenantId = null, book
         .order('space_number'),
       supabase
         .from('tenants')
-        .select('id, name, company_name, booking_pin_code, vat_rate')
+        .select('id, name, company_name, vat_rate')
         .order('name'),
       supabase
         .from('external_customers')
-        .select('id, company_name, contact_name, booking_pin_code, vat_rate')
+        .select('id, company_name, contact_name, vat_rate')
         .order('company_name'),
       supabase
         .from('meeting_room_bookings')

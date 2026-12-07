@@ -16,7 +16,70 @@ type MutateBody = {
   start_time?: string;
   end_time?: string;
   notes?: string;
+  // create_recurring (tenant bookers only)
+  recurrence_type?: string;
+  recurrence_days?: string[];
+  recurrence_date?: number | null;
+  start_date?: string;
+  end_date?: string | null;
 };
+
+const WEEKDAY_NAMES = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+] as const;
+
+function addDaysIso(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function weekdayName(isoDate: string): string {
+  return WEEKDAY_NAMES[new Date(`${isoDate}T12:00:00Z`).getUTCDay()];
+}
+
+function dayOfMonth(isoDate: string): number {
+  return Number(isoDate.slice(8, 10));
+}
+
+function datesForRecurrence(input: {
+  recurrenceType: "daily" | "weekly" | "monthly";
+  recurrenceDays: string[];
+  recurrenceDate: number | null;
+  startDate: string;
+  endDate: string | null;
+}): string[] {
+  const dates: string[] = [];
+  const startDate = input.startDate;
+  const endDate = input.endDate || addDaysIso(startDate, 365);
+  if (endDate < startDate) {
+    throw Object.assign(new Error("Einddatum moet op of na startdatum liggen"), { status: 400 });
+  }
+
+  let current = startDate;
+  while (current <= endDate) {
+    let shouldBook = false;
+    if (input.recurrenceType === "daily") {
+      shouldBook = true;
+    } else if (input.recurrenceType === "weekly") {
+      shouldBook = input.recurrenceDays.includes(weekdayName(current));
+    } else if (input.recurrenceType === "monthly") {
+      shouldBook = dayOfMonth(current) === input.recurrenceDate;
+    }
+    if (shouldBook) dates.push(current);
+    if (dates.length > 400) {
+      throw Object.assign(new Error("Te veel boekingen in deze reeks (max 400)"), { status: 400 });
+    }
+    current = addDaysIso(current, 1);
+  }
+  return dates;
+}
 
 function json(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
@@ -261,6 +324,132 @@ async function cancelBooking(admin: SupabaseClient, claims: BookerClaims, body: 
   return { booking: data[0] };
 }
 
+async function createRecurringSeries(admin: SupabaseClient, claims: BookerClaims, body: MutateBody) {
+  if (claims.customerType !== "tenant") {
+    throw Object.assign(new Error("Alleen huurders kunnen terugkerende boekingen maken"), { status: 403 });
+  }
+
+  const spaceId = String(body.space_id || "");
+  const startTime = normalizeTime(String(body.start_time || ""));
+  const endTime = normalizeTime(String(body.end_time || ""));
+  const startDate = String(body.start_date || "");
+  const endDateRaw = body.end_date == null || body.end_date === "" ? null : String(body.end_date);
+  const recurrenceType = String(body.recurrence_type || "");
+  const recurrenceDays = Array.isArray(body.recurrence_days)
+    ? body.recurrence_days.map((d) => String(d).toLowerCase())
+    : [];
+  const recurrenceDate = body.recurrence_date == null ? null : Number(body.recurrence_date);
+  const notes = body.notes != null ? String(body.notes) : "";
+
+  if (!spaceId || !startDate || !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+    throw Object.assign(new Error("Vul alle verplichte velden in"), { status: 400 });
+  }
+  if (endDateRaw && !/^\d{4}-\d{2}-\d{2}$/.test(endDateRaw)) {
+    throw Object.assign(new Error("Ongeldige einddatum"), { status: 400 });
+  }
+  if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
+    throw Object.assign(new Error("Vul alle verplichte velden in"), { status: 400 });
+  }
+  if (endTime <= startTime) {
+    throw Object.assign(new Error("Eindtijd moet na starttijd liggen"), { status: 400 });
+  }
+  if (hoursBetween(startTime, endTime) < 1) {
+    throw Object.assign(new Error("Minimum boeking is 1 uur"), { status: 400 });
+  }
+  if (recurrenceType !== "daily" && recurrenceType !== "weekly" && recurrenceType !== "monthly") {
+    throw Object.assign(new Error("Ongeldig herhalingstype"), { status: 400 });
+  }
+  if (recurrenceType === "weekly" && recurrenceDays.length === 0) {
+    throw Object.assign(new Error("Selecteer minimaal één dag"), { status: 400 });
+  }
+  if (recurrenceType === "monthly") {
+    if (!Number.isInteger(recurrenceDate) || Number(recurrenceDate) < 1 || Number(recurrenceDate) > 31) {
+      throw Object.assign(new Error("Kies een geldige dag van de maand"), { status: 400 });
+    }
+  }
+
+  const dates = datesForRecurrence({
+    recurrenceType,
+    recurrenceDays,
+    recurrenceDate: recurrenceType === "monthly" ? Number(recurrenceDate) : null,
+    startDate,
+    endDate: endDateRaw,
+  });
+  if (dates.length === 0) {
+    throw Object.assign(new Error("Geen boekingsdata in deze reeks"), { status: 400 });
+  }
+
+  const { room, discountPercentage, vatRate } = await loadRoomAndDiscount(admin, spaceId, claims);
+
+  // Price the series before inserting the pattern so a pricing failure never orphans a pattern.
+  const pricedRows = dates.map((bookingDate) => ({
+    ...pricedRow(
+      { spaceId, bookingDate, startTime, endTime },
+      claims,
+      room,
+      discountPercentage,
+      vatRate,
+      notes,
+    ),
+    status: "pending",
+    is_exception: false,
+  }));
+
+  const { data: pattern, error: patternError } = await admin
+    .from("recurring_booking_patterns")
+    .insert({
+      space_id: spaceId,
+      tenant_id: claims.customerId,
+      start_time: startTime,
+      end_time: endTime,
+      recurrence_type: recurrenceType,
+      recurrence_days: recurrenceType === "weekly" ? recurrenceDays : [],
+      recurrence_date: recurrenceType === "monthly" ? Number(recurrenceDate) : null,
+      start_date: startDate,
+      end_date: endDateRaw,
+      notes,
+      is_active: true,
+    })
+    .select("id")
+    .single();
+  if (patternError || !pattern) {
+    throw Object.assign(new Error("Terugkerend patroon aanmaken mislukt"), {
+      status: 400,
+      detail: patternError?.message,
+    });
+  }
+
+  const rows = pricedRows.map((row) => ({
+    ...row,
+    recurring_pattern_id: pattern.id,
+  }));
+
+  try {
+    const { data: bookings, error: insertError } = await admin
+      .from("meeting_room_bookings")
+      .insert(rows)
+      .select("id, booking_date");
+
+    if (insertError) {
+      const overlap = /al geboekt|overlap|exclusion/i.test(insertError.message || "");
+      throw Object.assign(
+        new Error(overlap ? "Een of meer tijdsloten in deze reeks zijn al bezet" : "Reeks aanmaken mislukt"),
+        { status: overlap ? 409 : 400, detail: insertError.message },
+      );
+    }
+
+    return {
+      pattern: { id: pattern.id },
+      created_count: bookings?.length || 0,
+      bookings: bookings || [],
+    };
+  } catch (error) {
+    // Best-effort cleanup so a failed series does not leave an orphan pattern.
+    await admin.from("recurring_booking_patterns").delete().eq("id", pattern.id);
+    throw error;
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
   if (req.method !== "POST") return json(405, { error: "Alleen POST" });
@@ -275,6 +464,7 @@ Deno.serve(async (req: Request) => {
     if (action === "create") result = await createBooking(admin, claims, body);
     else if (action === "update") result = await updateBooking(admin, claims, body);
     else if (action === "cancel") result = await cancelBooking(admin, claims, body);
+    else if (action === "create_recurring") result = await createRecurringSeries(admin, claims, body);
     else return json(400, { error: "Onbekende actie" });
 
     return json(200, { ok: true, ...result });
