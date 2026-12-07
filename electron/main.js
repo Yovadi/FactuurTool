@@ -312,8 +312,7 @@ ipcMain.handle('select-folder', async () => {
     });
 
     if (result.canceled) {
-      lastSelectedFolderPath = null;
-      lastSelectedFolderAt = 0;
+      // Keep any earlier successful selection so the form can still save that path.
       return { success: false, canceled: true };
     }
 
@@ -537,19 +536,17 @@ ipcMain.handle('set-local-setting', async (event, key, value) => {
 
       const resolvedNext = path.resolve(next);
       const prev = typeof settings.root_folder_path === 'string' ? settings.root_folder_path.trim() : '';
-      const isBootstrap = !prev;
       const matchesCurrent =
         !!prev && normalizePathForCompare(prev) === normalizePathForCompare(resolvedNext);
       // Consumes a fresh dialog selection (TTL) so a stale Bladeren path cannot retarget later.
       const matchesDialog = takeValidSelectedFolder(resolvedNext);
 
-      // After the first bootstrap, only the native folder dialog (or a no-op set of the
-      // current root) may change the jail root. That stops XSS from retargeting the jail
-      // or forging previous_root_folder_path for move-all-folders.
-      if (!isBootstrap && !matchesCurrent && !matchesDialog) {
+      // Initial set and every change must come from the native folder dialog (or be a
+      // no-op write of the already-trusted current root). No renderer-supplied bootstrap.
+      if (!matchesCurrent && !matchesDialog) {
         return {
           success: false,
-          error: 'Facturenmap mag alleen via de mapkiezer worden gewijzigd',
+          error: 'Facturenmap mag alleen via de mapkiezer worden ingesteld',
         };
       }
 

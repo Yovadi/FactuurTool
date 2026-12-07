@@ -107,33 +107,28 @@ export function CompanySettings() {
       }
     }
 
-    if (oldRootPath && newRootPath && oldRootPath !== newRootPath && window.electronAPI?.moveAllFolders) {
+    let rootSaveFailed = false;
+
+    if (oldRootPath && newRootPath && oldRootPath !== newRootPath && localRootPath && window.electronAPI?.moveAllFolders) {
       try {
-        // Establish current root in local settings first so main can record previous_root,
-        // then switch to the new root (must come from the folder dialog) and move.
-        if (!localRootPath && oldRootPath) {
-          const bootstrapped = await setLocalRootFolderPath(oldRootPath);
-          if (!bootstrapped) {
-            console.error('Could not bootstrap current invoices root before move');
-            return;
-          }
-        }
+        // New root must come from the folder dialog; previous_root is recorded by main.
         const switched = await setLocalRootFolderPath(newRootPath);
         if (!switched) {
           console.error('New invoices root was rejected; choose the folder via Bladeren');
-          return;
-        }
-        setLocalRootPath(newRootPath);
+          rootSaveFailed = true;
+        } else {
+          setLocalRootPath(newRootPath);
 
-        const result = await window.electronAPI.moveAllFolders(oldRootPath, newRootPath);
-        if (result.success) {
-          const movedCount = result.moved?.length || 0;
-          const failedCount = result.failed?.length || 0;
-          if (failedCount > 0) {
-            console.warn(`Map verplaatsing: ${movedCount} verplaatst, ${failedCount} mislukt`, result.failed);
+          const result = await window.electronAPI.moveAllFolders(oldRootPath, newRootPath);
+          if (result.success) {
+            const movedCount = result.moved?.length || 0;
+            const failedCount = result.failed?.length || 0;
+            if (failedCount > 0) {
+              console.warn(`Map verplaatsing: ${movedCount} verplaatst, ${failedCount} mislukt`, result.failed);
+            }
+          } else if (!result.notFound) {
+            console.error('Error moving folders:', result.error);
           }
-        } else if (!result.notFound) {
-          console.error('Error moving folders:', result.error);
         }
       } catch (moveErr) {
         console.error('Error moving folders:', moveErr);
@@ -142,12 +137,15 @@ export function CompanySettings() {
       const saved = await setLocalRootFolderPath(newRootPath);
       if (!saved) {
         console.error('Invoices root was rejected; choose the folder via Bladeren');
+        rootSaveFailed = true;
       } else {
         setLocalRootPath(newRootPath);
       }
     }
 
-    setShowForm(false);
+    if (!rootSaveFailed) {
+      setShowForm(false);
+    }
   };
 
   const handleEdit = () => {

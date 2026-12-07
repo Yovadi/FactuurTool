@@ -79,10 +79,12 @@ export function AppInfo() {
     try {
       const { root_folder_path: localPath, ...dbFormData } = formData;
 
+      let rootSaveFailed = false;
       if (localPath) {
         const saved = await setLocalRootFolderPath(localPath);
         if (!saved) {
           notify('Facturenmap kon niet worden opgeslagen. Kies de map opnieuw via Bladeren.', 'error');
+          rootSaveFailed = true;
         } else {
           setLocalRootPath(localPath);
         }
@@ -104,7 +106,10 @@ export function AppInfo() {
       }
 
       await fetchSettings();
-      setShowForm(false);
+      // Keep the editor open when the folder grant failed so Bladeren remains available.
+      if (!rootSaveFailed) {
+        setShowForm(false);
+      }
     } catch (error) {
       console.error('Error saving settings:', error);
       notify('Er is een fout opgetreden bij het opslaan van de gegevens', 'error');
