@@ -2,6 +2,7 @@ import {
   formatConceptStripLabel,
   formatSelectionLabel,
   itemInclVat,
+  pluralizeDutchFactuur,
   selectionSummary,
   shouldPublishDraftStats,
   summarizeDraftStats,
@@ -28,6 +29,10 @@ assert(
   formatSelectionLabel(2, 1331) === '2 geselecteerd · \u20AC1.331,00',
   `selection label got ${formatSelectionLabel(2, 1331)}`,
 );
+
+assert(pluralizeDutchFactuur('boekingfactuur', 1) === 'boekingfactuur', 'singular boeking');
+assert(pluralizeDutchFactuur('boekingfactuur', 3) === 'boekingfacturen', 'plural boeking not *factuuren');
+assert(pluralizeDutchFactuur('huurfactuur', 2) === 'huurfacturen', 'plural huur');
 
 assert(formatConceptStripLabel({ count: 0, amount: 0 }) === 'Concepten (0)', 'empty concepts');
 assert(
