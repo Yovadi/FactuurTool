@@ -110,7 +110,9 @@ jobs:
               exit 1
             fi
             echo "Replacing existing draft $tag so uploads start clean."
-            gh release delete "$tag" --yes --cleanup-tag
+            # Drafts from `gh release create --draft` have no git tag; --cleanup-tag
+            # would 422 and abort under set -e before we can recreate the draft.
+            gh release delete "$tag" --yes
           fi
 
           gh release create "$tag" \
