@@ -89,8 +89,67 @@ jobs:
       - name: Build web app
         run: npm run build
 
-      - name: Build and publish Windows installer
-        run: npx electron-builder --win --publish always --config electron-builder.json
+      # electron-builder 26 races two GitHub publishers (.exe + .blockmap) when creating a
+      # published release: both see "release doesn't exist", both POST create, and GitHub
+      # answers 422 "Published releases must have a valid tag". That leaves a published
+      # incomplete release (often blockmap-only, no .exe / latest.yml).
+      #
+      # Create the release once as a draft before publish. Drafts do not need a resolvable
+      # tag. electron-builder then only uploads to the existing draft; we publish after the
+      # required assets are present.
+      - name: Create draft GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v${PUBLISH_VERSION}"
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            is_draft="$(gh release view "$tag" --json isDraft --jq .isDraft)"
+            if [ "$is_draft" != "true" ]; then
+              echo "::error::Published release $tag already exists. Delete the incomplete release/tag before re-running."
+              exit 1
+            fi
+            echo "Replacing existing draft $tag so uploads start clean."
+            gh release delete "$tag" --yes --cleanup-tag
+          fi
+
+          gh release create "$tag" \
+            --draft \
+            --title "${PUBLISH_VERSION}" \
+            --target "${GITHUB_SHA}" \
+            --notes "HAL5 Facturatie Manager ${PUBLISH_VERSION}"
+
+      - name: Build and publish Windows installer to draft
+        run: npx electron-builder --win --publish always --config electron-builder.json --config.publish.releaseType=draft
+
+      - name: Verify release assets then publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v${PUBLISH_VERSION}"
+          names="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+          echo "Assets on $tag:"
+          printf '%s\n' "$names"
+
+          exe_re="Setup-${PUBLISH_VERSION}\\.exe$"
+          blockmap_re="Setup-${PUBLISH_VERSION}\\.exe\\.blockmap$"
+          has_exe=false
+          has_blockmap=false
+          has_latest=false
+          while IFS= read -r name; do
+            [ -z "$name" ] && continue
+            [[ "$name" =~ $exe_re ]] && has_exe=true
+            [[ "$name" =~ $blockmap_re ]] && has_blockmap=true
+            [ "$name" = "latest.yml" ] && has_latest=true
+          done <<< "$names"
+
+          if [ "$has_exe" != "true" ] || [ "$has_blockmap" != "true" ] || [ "$has_latest" != "true" ]; then
+            echo "::error::Draft $tag is missing required assets (.exe, .exe.blockmap, latest.yml). Leaving it as draft."
+            exit 1
+          fi
+
+          gh release edit "$tag" --draft=false
+          echo "Published $tag"
 
       - name: Commit version bump
         if: ${{ inputs.bump != 'none' }}
