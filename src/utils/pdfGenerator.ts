@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import { getLogoBase64 } from './logoLoader';
 import { isBorgfactuurNote } from './leaseInvoiceEligibility';
 import { invoiceAmountBreakdown } from './invoiceBalance';
+import { invoiceDisplayedYearlyRate } from './zeroVatPrice';
 
 export interface BuildingInfoData {
   company?: {
@@ -367,10 +368,13 @@ async function buildInvoicePDF(pdf: jsPDF, invoice: InvoiceData) {
                                   displayName.toLowerCase().includes('hal ') ||
                                   displayName.toLowerCase().includes('bedrijfsruimte') ||
                                   displayName.toLowerCase().includes('buitenterrein');
-            const perSqmFromAmount = sqm > 0 ? Math.abs(space.monthly_rent) / sqm : space.price_per_sqm;
-            const storedIsAnnual = Math.abs(space.price_per_sqm / 12 - perSqmFromAmount) + 0.05 < Math.abs(space.price_per_sqm - perSqmFromAmount);
-            if (isAnnualRate && storedIsAnnual) {
-              rate = `€ ${space.price_per_sqm.toFixed(2)} / m² / jaar`;
+            if (isAnnualRate) {
+              const yearly = invoiceDisplayedYearlyRate(
+                space.price_per_sqm,
+                space.monthly_rent,
+                sqm,
+              );
+              rate = `€ ${yearly.toFixed(2)} / m² / jaar`;
             } else {
               rate = `€ ${space.price_per_sqm.toFixed(2)} / m²`;
             }

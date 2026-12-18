@@ -1,4 +1,14 @@
-import { amountWithEmbeddedVat, billableBeforeDiscount, billedCatalogRent, billedLeaseMonthly, billedRentAmount, monthlyLineFromTotal, summarizeMeetingInvoice } from './zeroVatPrice';
+import {
+  amountWithEmbeddedVat,
+  annualHallInvoiceLine,
+  billableBeforeDiscount,
+  billedCatalogRent,
+  billedLeaseMonthly,
+  billedRentAmount,
+  invoiceDisplayedYearlyRate,
+  monthlyRentFromRate,
+  summarizeMeetingInvoice,
+} from './zeroVatPrice';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -49,9 +59,25 @@ assert(billedCatalogRent(
   21,
 ).monthly === 1100, '21% customer keeps the exclusive monthly hall rent');
 
-const halLine = monthlyLineFromTotal(1331, 352);
+const halLine = annualHallInvoiceLine(1331, 352, 45.38);
 assert(halLine.quantity === 352, 'hall line keeps the square metres');
-assert(halLine.unitPrice === 3.78, 'hall line stores the monthly price per m2');
+assert(halLine.unitPrice === 45.38, 'hall line stores the yearly €/m²/jaar rate');
 assert(halLine.amount === 1331, 'hall line amount stays the exact monthly total');
+
+const hal2Monthly = monthlyRentFromRate('bedrijfsruimte', 383, 35);
+assert(hal2Monthly === 1117.08, `Hal 2 is (383×35)/12, got ${hal2Monthly}`);
+const hal2Line = annualHallInvoiceLine(hal2Monthly, 383, 35);
+assert(hal2Line.quantity === 383, 'Hal 2 quantity is m²');
+assert(hal2Line.unitPrice === 35, 'Hal 2 tarief is yearly €35 / m² / jaar');
+assert(hal2Line.amount === 1117.08, 'Hal 2 bedrag is monthly rent');
+
+assert(
+  invoiceDisplayedYearlyRate(35, 1117.08, 383) === 35,
+  'yearly-stored unit price stays €35 / m² / jaar',
+);
+assert(
+  invoiceDisplayedYearlyRate(2.92, 1117.08, 383) === 35.04,
+  'monthly-stored unit price is shown as yearly for old drafts',
+);
 
 console.log('zero vat price tests passed');
