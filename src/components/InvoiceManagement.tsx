@@ -3305,22 +3305,29 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             const tenant = getInvoiceTenant(invoice);
             const displayName = tenant?.company_name || 'Onbekende huurder';
             const isSelected = selectedInvoices.has(invoice.id);
-            const isExpanded = expandedInvoiceId === invoice.id;
-            const showRowActions = isSelected || isExpanded;
+            // Match Huurcontracten/Boekingen work-tile density on Te factureren.
+            const cellPad = 'px-4 py-4';
 
             return (
               <tr
                 key={invoice.id}
-                onClick={() => {
-                  setExpandedInvoiceId((current) => (current === invoice.id ? null : invoice.id));
+                role="button"
+                tabIndex={0}
+                aria-label={`Open factuur ${invoice.invoice_number} voor ${displayName}`}
+                onClick={() => showInvoicePreview(invoice)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  if (shouldIgnoreContainerActivation(e.target, e.currentTarget)) return;
+                  e.preventDefault();
+                  showInvoicePreview(invoice);
                 }}
                 className={`border-b transition-colors cursor-pointer ${
-                  isExpanded || isSelected
+                  isSelected
                     ? 'bg-dark-800/80 border-gold-500'
-                    : 'border-dark-600 hover:bg-dark-800 hover:border-gold-500/60'
+                    : 'border-dark-600 hover:bg-dark-800 hover:border-gold-500'
                 }`}
               >
-                <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                <td className={`${cellPad} text-center`} onClick={(e) => e.stopPropagation()}>
                   <button
                     onClick={() => toggleSelectInvoice(invoice.id)}
                     className="text-gray-300 hover:text-gold-500 transition-colors"
@@ -3332,17 +3339,17 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                     )}
                   </button>
                 </td>
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <FileText className="text-gray-500" size={18} />
-                    <span className="text-gray-100 font-medium">{displayName}</span>
+                <td className={cellPad}>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText className="text-gray-500 flex-shrink-0" size={18} />
+                    <span className="text-base text-gray-100 font-medium truncate">{displayName}</span>
                   </div>
                 </td>
-                <td className={`px-4 py-3 ${getInvoiceTypeColor(invoice)} font-medium text-sm`}>
+                <td className={`${cellPad} ${getInvoiceTypeColor(invoice)} font-medium text-sm`}>
                   {invoice.invoice_number.replace(/^INV-/, '')}
                 </td>
-                <td className="px-4 py-3 text-center">
-                  <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${
+                <td className={`${cellPad} text-center`}>
+                  <span className={`inline-block px-2.5 py-1 rounded text-sm font-medium ${
                     getInvoiceType(invoice) === 'huur' ? 'bg-green-900/50 text-green-400' :
                     getInvoiceType(invoice) === 'borg' ? 'bg-amber-900/50 text-amber-300' :
                     getInvoiceType(invoice) === 'vergaderruimte' ? 'bg-blue-900/50 text-blue-400' :
@@ -3351,103 +3358,87 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                     {getInvoiceTypeLabel(getInvoiceType(invoice))}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-gray-300 text-sm">
+                <td className={`${cellPad} text-gray-300 text-sm`}>
                   {invoice.invoice_month ?
                     new Date(invoice.invoice_month + '-01').toLocaleDateString('nl-NL', { month: 'short', year: 'numeric' })
                   : '-'}
                 </td>
-                <td className="px-4 py-3 text-gray-300 text-sm">
+                <td className={`${cellPad} text-gray-300 text-sm`}>
                   {new Date(invoice.invoice_date).toLocaleDateString('nl-NL')}
                 </td>
                 {showDueDate && (
-                  <td className="px-4 py-3 text-gray-300 text-sm">
+                  <td className={`${cellPad} text-gray-300 text-sm`}>
                     <div className="flex items-center gap-1">
                       <Calendar size={14} className="text-gold-500" />
                       {new Date(invoice.due_date).toLocaleDateString('nl-NL')}
                     </div>
                   </td>
                 )}
-                <td className="px-4 py-3 text-right">
-                  <div className="text-gray-100 font-bold">
+                <td className={`${cellPad} text-right`}>
+                  <div className="text-base text-gray-100 font-bold">
                     {'\u20AC'}{invoice.amount.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                   {invoice.applied_credit > 0 && (
-                    <div className="text-xs text-green-400">
+                    <div className="text-sm text-green-400">
                       -{'\u20AC'}{invoice.applied_credit.toLocaleString('nl-NL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} credit
                     </div>
                   )}
                 </td>
-                <td className="px-4 py-3 text-center">
-                  <span className={`inline-block px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(invoice.status)}`}>
+                <td className={`${cellPad} text-center`}>
+                  <span className={`inline-block px-2.5 py-1 rounded-full text-sm font-medium ${getStatusColor(invoice.status)}`}>
                     {getStatusLabel(invoice.status)}
                   </span>
                 </td>
-                <td
-                  className="px-4 py-3"
-                  onClick={showRowActions ? (e) => e.stopPropagation() : undefined}
-                >
-                  {showRowActions ? (
-                    <div className="flex gap-1 justify-end items-center opacity-100 transition-opacity duration-150">
-                      <button
-                        onClick={() => showInvoicePreview(invoice)}
-                        className="text-gold-500 hover:text-gold-400 transition-colors p-1.5 rounded hover:bg-dark-700"
-                        title="Preview"
-                      >
-                        <Eye size={18} />
-                      </button>
-                      {invoice.status === 'sent' && (
-                        <button
-                          onClick={() => {
-                            revertToDraft(invoice.id);
-                          }}
-                          className="text-amber-500 hover:text-amber-400 transition-colors p-1.5 rounded hover:bg-dark-700"
-                          title="Terug naar concept"
-                        >
-                          <RotateCcw size={18} />
-                        </button>
-                      )}
-                      {(invoice.status === 'sent' || invoice.status === 'overdue') && (
-                        <button
-                          onClick={() => handleMarkAsPaid(invoice.id)}
-                          disabled={markingPaidId === invoice.id}
-                          className="text-green-500 hover:text-green-400 transition-colors p-1.5 rounded hover:bg-dark-700 disabled:opacity-50"
-                          title="Markeer als betaald"
-                        >
-                          {markingPaidId === invoice.id ? (
-                            <Loader2 size={18} className="animate-spin" />
-                          ) : (
-                            <Check size={18} />
-                          )}
-                        </button>
-                      )}
-                      {(invoice.status === 'draft' || invoice.status === 'overdue') && (
-                        <button
-                          onClick={() => {
-                            setShowDeleteConfirm(invoice.id);
-                            setDeleteError('');
-                            setDeletePassword('');
-                          }}
-                          className="text-red-500 hover:text-red-400 transition-colors p-1.5 rounded hover:bg-dark-700"
-                          title="Verwijderen"
-                        >
-                          <Trash2 size={18} />
-                        </button>
-                      )}
-                    </div>
-                  ) : (
+                <td className={cellPad} onClick={(e) => e.stopPropagation()}>
+                  <div className="flex gap-1 justify-end items-center">
                     <button
                       type="button"
-                      className="flex justify-end items-center h-[30px] w-full text-gray-600 text-sm tracking-widest hover:text-gray-400 transition-colors"
-                      title="Toon acties"
-                      aria-label="Toon acties"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setExpandedInvoiceId((current) => (current === invoice.id ? null : invoice.id));
-                      }}
+                      onClick={() => showInvoicePreview(invoice)}
+                      className="text-gold-500 hover:text-gold-400 transition-colors p-1.5 rounded hover:bg-dark-700"
+                      title="Preview"
+                      aria-label={`Preview factuur ${invoice.invoice_number}`}
                     >
-                      <span aria-hidden="true">···</span>
+                      <Eye size={18} />
                     </button>
-                  )}
+                    {invoice.status === 'sent' && (
+                      <button
+                        onClick={() => {
+                          revertToDraft(invoice.id);
+                        }}
+                        className="text-amber-500 hover:text-amber-400 transition-colors p-1.5 rounded hover:bg-dark-700"
+                        title="Terug naar concept"
+                      >
+                        <RotateCcw size={18} />
+                      </button>
+                    )}
+                    {(invoice.status === 'sent' || invoice.status === 'overdue') && (
+                      <button
+                        onClick={() => handleMarkAsPaid(invoice.id)}
+                        disabled={markingPaidId === invoice.id}
+                        className="text-green-500 hover:text-green-400 transition-colors p-1.5 rounded hover:bg-dark-700 disabled:opacity-50"
+                        title="Markeer als betaald"
+                      >
+                        {markingPaidId === invoice.id ? (
+                          <Loader2 size={18} className="animate-spin" />
+                        ) : (
+                          <Check size={18} />
+                        )}
+                      </button>
+                    )}
+                    {(invoice.status === 'draft' || invoice.status === 'overdue') && (
+                      <button
+                        onClick={() => {
+                          setShowDeleteConfirm(invoice.id);
+                          setDeleteError('');
+                          setDeletePassword('');
+                        }}
+                        className="text-red-500 hover:text-red-400 transition-colors p-1.5 rounded hover:bg-dark-700"
+                        title="Verwijderen"
+                      >
+                        <Trash2 size={18} />
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             );
@@ -3475,7 +3466,9 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             const selectedCount = section.list.filter(inv => selectedInvoices.has(inv.id)).length;
             const pageItems = section.list.slice((section.page - 1) * section.pageSize, section.page * section.pageSize);
             return (
-              <div className={invoiceSectionFrameClass(section.grow, section.list.length)}>
+              <div className={invoiceSectionFrameClass(section.grow, section.list.length, {
+                relaxSecondaryCap: embeddedDrafts,
+              })}>
                 <div className={`flex items-center justify-between gap-4 px-4 py-3 bg-dark-800 border-b ${section.accentClass}`}>
                   <div>
                     <h2 className="text-lg font-bold text-gray-100">{section.title}</h2>
@@ -3521,10 +3514,10 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                   </div>
                 </div>
                 <div className="flex-1 min-h-0 overflow-auto">
-                  <table className="w-full table-fixed min-w-[1100px]">
+                  <table className="w-full table-fixed min-w-[1100px] text-sm">
                     <thead>
-                      <tr className="sticky top-0 z-10 border-b border-dark-700 text-gray-300 text-xs uppercase bg-dark-800">
-                        <th className="text-center px-4 py-3 font-semibold w-[4%]">
+                      <tr className="sticky top-0 z-10 border-b border-dark-700 text-gray-300 text-sm uppercase tracking-wide bg-dark-800">
+                        <th className="text-center px-4 py-4 font-semibold w-[4%]">
                           <button
                             onClick={(e) => { e.stopPropagation(); toggleSelectAll(section.list); }}
                             className="text-gray-300 hover:text-gold-500 transition-colors"
@@ -3532,21 +3525,21 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                             {section.list.length > 0 && section.list.every(inv => selectedInvoices.has(inv.id)) ? <CheckSquare size={18} /> : <Square size={18} />}
                           </button>
                         </th>
-                        <th className="text-left px-4 py-3 font-semibold w-[15%]">Klant</th>
-                        <th className="text-left px-4 py-3 font-semibold w-[9%]">Factuur Nr.</th>
-                        <th className="text-center px-4 py-3 font-semibold w-[9%]">Type</th>
-                        <th className="text-left px-4 py-3 font-semibold w-[7%]">Maand</th>
-                        <th className="text-left px-4 py-3 font-semibold w-[9%]">Factuur Datum</th>
-                        <th className="text-left px-4 py-3 font-semibold w-[9%]">Vervaldatum</th>
-                        <th className="text-right px-4 py-3 font-semibold w-[9%]">Bedrag</th>
-                        <th className="text-center px-4 py-3 font-semibold w-[9%]">Status</th>
-                        <th className="text-right px-4 py-3 font-semibold w-[12%]">Acties</th>
+                        <th className="text-left px-4 py-4 font-semibold w-[15%]">Klant</th>
+                        <th className="text-left px-4 py-4 font-semibold w-[9%]">Factuur Nr.</th>
+                        <th className="text-center px-4 py-4 font-semibold w-[9%]">Type</th>
+                        <th className="text-left px-4 py-4 font-semibold w-[7%]">Maand</th>
+                        <th className="text-left px-4 py-4 font-semibold w-[9%]">Factuur Datum</th>
+                        <th className="text-left px-4 py-4 font-semibold w-[9%]">Vervaldatum</th>
+                        <th className="text-right px-4 py-4 font-semibold w-[9%]">Bedrag</th>
+                        <th className="text-center px-4 py-4 font-semibold w-[9%]">Status</th>
+                        <th className="text-right px-4 py-4 font-semibold w-[12%]">Acties</th>
                       </tr>
                     </thead>
                     <tbody>
                       {section.list.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="px-4 py-8 text-center text-gray-400">
+                          <td colSpan={10} className="px-4 py-10 text-center text-gray-400 text-sm">
                             {section.emptyText}
                           </td>
                         </tr>
