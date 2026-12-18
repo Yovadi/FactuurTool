@@ -3309,7 +3309,16 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             return (
               <tr
                 key={invoice.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Open factuur ${invoice.invoice_number} voor ${displayName}`}
                 onClick={() => showInvoicePreview(invoice)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  if (shouldIgnoreContainerActivation(e.target, e.currentTarget)) return;
+                  e.preventDefault();
+                  showInvoicePreview(invoice);
+                }}
                 className={`border-b transition-colors cursor-pointer ${
                   isSelected
                     ? 'bg-dark-800/80 border-gold-500'
@@ -3380,6 +3389,15 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                 </td>
                 <td className={cellPad} onClick={(e) => e.stopPropagation()}>
                   <div className="flex gap-1 justify-end items-center">
+                    <button
+                      type="button"
+                      onClick={() => showInvoicePreview(invoice)}
+                      className="text-gold-500 hover:text-gold-400 transition-colors p-1.5 rounded hover:bg-dark-700"
+                      title="Preview"
+                      aria-label={`Preview factuur ${invoice.invoice_number}`}
+                    >
+                      <Eye size={18} />
+                    </button>
                     {invoice.status === 'sent' && (
                       <button
                         onClick={() => {
