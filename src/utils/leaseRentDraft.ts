@@ -1,6 +1,6 @@
 import { addCalendarDays, amsterdamCalendar, amsterdamInstant } from './amsterdamCalendar';
 import { resolveLeaseInvoiceTarget, type InvoiceForEligibility } from './leaseInvoiceEligibility';
-import { billedLeaseSpaceMonthly, monthlyLineFromTotal, roundMoney } from './zeroVatPrice';
+import { annualHallInvoiceLine, billedLeaseSpaceMonthly, roundMoney } from './zeroVatPrice';
 
 export type RentSpace = {
   price_per_sqm?: number | string | null;
@@ -88,7 +88,7 @@ export function buildLeaseRentDraft(
     const fixed = space?.space_type === 'diversen' && (!space.diversen_calculation || space.diversen_calculation === 'fixed');
     const stored = fixed
       ? { quantity: 1, unitPrice: billed.monthly, amount: billed.monthly }
-      : monthlyLineFromTotal(billed.monthly, Number(space?.square_footage) || 0);
+      : annualHallInvoiceLine(billed.monthly, Number(space?.square_footage) || 0, billed.rate);
     rentAmount = roundMoney(rentAmount + billed.monthly);
     lines.push({
       description: spaceLabel(space?.space_number || 'Ruimte', space?.space_type),

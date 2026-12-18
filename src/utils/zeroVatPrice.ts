@@ -12,17 +12,44 @@ export function roundMoney(value: number): number {
 }
 
 /**
- * Store a hall line as square metres times the monthly price per m².
- * The line amount stays the exact monthly total; the unit price is that total
- * divided by the area, rounded to cents.
+ * Hall / outdoor rent invoice line: quantity = m², unit price = yearly
+ * €/m²/jaar catalog rate, amount = monthly rent (sqm × rate / 12).
+ * Quantity × unit price is intentionally not the line amount.
  */
-export function monthlyLineFromTotal(amount: number, squareFootage: number): { quantity: number; unitPrice: number; amount: number } {
-  const total = roundMoney(amount);
+export function annualHallInvoiceLine(
+  monthlyAmount: number,
+  squareFootage: number,
+  yearlyRatePerSqm: number,
+): { quantity: number; unitPrice: number; amount: number } {
+  const total = roundMoney(monthlyAmount);
   const sqm = Number(squareFootage);
-  if (!(sqm > 0) || total === 0) {
+  const rate = roundMoney(Number(yearlyRatePerSqm) || 0);
+  if (!(sqm > 0)) {
     return { quantity: 1, unitPrice: total, amount: total };
   }
-  return { quantity: sqm, unitPrice: roundMoney(total / sqm), amount: total };
+  return {
+    quantity: sqm,
+    unitPrice: rate > 0 ? rate : roundMoney(total / sqm),
+    amount: total,
+  };
+}
+
+/**
+ * Recover the yearly €/m²/jaar figure for PDF/preview when an older line
+ * stored the monthly price per m² instead of the catalog yearly rate.
+ */
+export function invoiceDisplayedYearlyRate(
+  storedUnitPrice: number,
+  monthlyAmount: number,
+  squareFootage: number,
+): number {
+  const sqm = Number(squareFootage);
+  const rate = Number(storedUnitPrice) || 0;
+  if (!(sqm > 0) || !(rate > 0)) return rate;
+  const monthlyPerSqm = Math.abs(Number(monthlyAmount) || 0) / sqm;
+  const looksAnnual =
+    Math.abs(rate / 12 - monthlyPerSqm) + 0.05 < Math.abs(rate - monthlyPerSqm);
+  return looksAnnual ? roundMoney(rate) : roundMoney(rate * 12);
 }
 
 export function monthlyRentFromRate(spaceType: string | undefined, squareFootage: number, ratePerSqm: number): number {

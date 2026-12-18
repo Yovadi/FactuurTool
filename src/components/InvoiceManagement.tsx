@@ -14,7 +14,7 @@ import { downloadCsv } from '../utils/csvExport';
 import { buildUblInvoiceXml, downloadUblXml } from '../utils/ublInvoice';
 import { getLocalRootFolderPath, withTrustedRootFolder } from '../utils/localSettings';
 import { syncInvoicePDFs, buildInvoiceFolderPath } from '../utils/invoicePdfSync';
-import { billableBeforeDiscount, billableUnitPrice, billedCatalogRent, billedLeaseMonthly, billedLeaseSpaceMonthly, monthlyLineFromTotal, summarizeMeetingInvoice } from '../utils/zeroVatPrice';
+import { annualHallInvoiceLine, billableBeforeDiscount, billableUnitPrice, billedCatalogRent, billedLeaseMonthly, billedLeaseSpaceMonthly, roundMoney, summarizeMeetingInvoice } from '../utils/zeroVatPrice';
 import { isBorgfactuurNote, isLeaseEligibleForInvoiceMonth, resolveDepositInvoice, resolveLeaseInvoiceTarget, shiftYearMonth } from '../utils/leaseInvoiceEligibility';
 import { partitionInvoiceLists } from '../utils/invoiceListPartition';
 import {
@@ -127,9 +127,10 @@ function persistedInvoiceLine(item: {
 }) {
   const shownQuantity = item.quantity ? parseFloat(item.quantity) : 1;
   const shownPrice = parseFloat(item.unit_price || '0');
-  const amount = Math.round(((shownQuantity || 1) * shownPrice) * 100) / 100;
+  const amount = roundMoney((shownQuantity || 1) * shownPrice);
   if (item.square_footage && item.square_footage > 0 && item.catalog_rate && item.catalog_rate > 0) {
-    return monthlyLineFromTotal(amount, item.square_footage);
+    // Form holds qty=1 × monthly total; persist m² × yearly €/m²/jaar + monthly bedrag.
+    return annualHallInvoiceLine(amount, item.square_footage, item.catalog_rate);
   }
   return { quantity: shownQuantity || 1, unitPrice: shownPrice, amount };
 }
@@ -2021,7 +2022,8 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             invoice_id: newInvoice.id,
             description: displayName,
             quantity: quantity,
-            unit_price: Number(vatRate) === 0 ? billed.rate : pricePerSqm,
+            // Yearly €/m²/jaar (or embedded for 0% VAT); bedrag is monthly (sqm × rate / 12).
+            unit_price: billed.rate > 0 ? billed.rate : pricePerSqm,
             amount: billedRent,
           });
         }

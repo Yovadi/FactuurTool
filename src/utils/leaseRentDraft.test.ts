@@ -28,7 +28,7 @@ assert(advance.amount === 1356, `Hal 4 plus GWE is 1356, got ${advance.amount}`)
 assert(advance.vatAmount === 0, '0% VAT stays on the header');
 const hall = advance.lines[0];
 assert(hall.quantity === 352, 'quantity is the square metres');
-assert(hall.unit_price === 3.78, `monthly price per m2, got ${hall.unit_price}`);
+assert(hall.unit_price === 45.38, `yearly €/m²/jaar (0% VAT embedded), got ${hall.unit_price}`);
 assert(hall.amount === 1331, `hall amount, got ${hall.amount}`);
 assert(advance.lines[1].description === 'Voorschot Gas, Water & Electra', 'GWE stays on the rent invoice');
 assert(!advance.lines.some((line) => line.description === 'Waarborgsom'), 'the deposit invoice is not created here');

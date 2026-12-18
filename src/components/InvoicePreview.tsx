@@ -5,6 +5,7 @@ import { generateInvoicePDF, generateInvoicePDFBlobUrl } from '../utils/pdfGener
 import { isBorgfactuurNote } from '../utils/leaseInvoiceEligibility';
 import { amsterdamCalendar } from '../utils/amsterdamCalendar';
 import { openInvoiceAmount } from '../utils/invoiceBalance';
+import { invoiceDisplayedYearlyRate } from '../utils/zeroVatPrice';
 
 interface InvoiceSpace {
   space_name: string;
@@ -610,7 +611,12 @@ export function InvoicePreview({
                                               displayName.toLowerCase().includes('bedrijfsruimte') ||
                                               displayName.toLowerCase().includes('buitenterrein');
                         if (isAnnualRate) {
-                          rate = `€ ${space.price_per_sqm.toFixed(2)} / m² / jaar`;
+                          const yearly = invoiceDisplayedYearlyRate(
+                            space.price_per_sqm,
+                            space.monthly_rent,
+                            sqm,
+                          );
+                          rate = `€ ${yearly.toFixed(2)} / m² / jaar`;
                         } else {
                           rate = `€ ${space.price_per_sqm.toFixed(2)} / m²`;
                         }
