@@ -19,4 +19,8 @@ const filledSecondary = invoiceSectionFrameClass(false, 8);
 assert.equal(filledSecondary.includes('flex-1'), false);
 assert.equal(filledSecondary.includes('max-h-[40%]'), true);
 
+const embeddedSecondary = invoiceSectionFrameClass(false, 8, { relaxSecondaryCap: true });
+assert.equal(embeddedSecondary.includes('max-h-[40%]'), false, 'embedded Concepten skips the secondary height cap');
+assert.equal(embeddedSecondary.includes('flex-shrink-0'), true);
+
 console.log('invoiceSectionFrame.test.ts ok');
