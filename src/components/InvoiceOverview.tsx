@@ -637,7 +637,7 @@ export function InvoiceOverview({ onInvoicesCreated, onFocusMonthConsumed, isAct
             <p className="text-gray-500 text-sm text-center">{emptyMessage}</p>
           </div>
         ) : (
-          <div className="flex-1 divide-y divide-dark-700/50 overflow-y-auto max-h-[28rem]">
+          <div className="flex-1 divide-y divide-dark-700/50">
             {sectionItems.map((item) => (
               <div key={item.id} className="group">
                 <div className="flex items-center gap-3 px-4 py-3 hover:bg-dark-750 transition-colors">

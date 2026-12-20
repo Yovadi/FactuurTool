@@ -2790,7 +2790,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
   }
 
   return (
-    <div className="h-full min-h-0 flex flex-col">
+    <div className={embeddedDrafts ? 'flex flex-col' : 'h-full min-h-0 flex flex-col'}>
 
       {duplicateInvoiceConfirm && (
         <ConfirmModal
@@ -3257,8 +3257,8 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
           />
       )}
 
-      <div className="flex-1 min-h-0 flex flex-col">
-      <div className="flex-1 min-h-0 flex flex-col">
+      <div className={embeddedDrafts ? 'flex flex-col' : 'flex-1 min-h-0 flex flex-col'}>
+      <div className={embeddedDrafts ? 'flex flex-col' : 'flex-1 min-h-0 flex flex-col'}>
         {(() => {
           const sortByInvoiceNumber = (a: InvoiceWithDetails, b: InvoiceWithDetails) => {
             return (a.invoice_number || '').localeCompare(b.invoice_number || '');
@@ -3468,6 +3468,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
             return (
               <div className={invoiceSectionFrameClass(section.grow, section.list.length, {
                 relaxSecondaryCap: embeddedDrafts,
+                fitContent: embeddedDrafts,
               })}>
                 <div className={`flex items-center justify-between gap-4 px-4 py-3 bg-dark-800 border-b ${section.accentClass}`}>
                   <div>
@@ -3513,7 +3514,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                     )}
                   </div>
                 </div>
-                <div className="flex-1 min-h-0 overflow-auto">
+                <div className={embeddedDrafts ? 'overflow-x-auto' : 'flex-1 min-h-0 overflow-auto'}>
                   <table className="w-full table-fixed min-w-[1100px] text-sm">
                     <thead>
                       <tr className="sticky top-0 z-10 border-b border-dark-700 text-gray-300 text-sm uppercase tracking-wide bg-dark-800">
@@ -3617,7 +3618,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
           );
 
           return (
-            <div className="flex-1 min-h-0 flex flex-col gap-4">
+            <div className={embeddedDrafts ? 'flex flex-col gap-4' : 'flex-1 min-h-0 flex flex-col gap-4'}>
               {!onlyOpenInvoices && filterBar}
 
               {!onlyOpenInvoices && renderInvoiceSection({
