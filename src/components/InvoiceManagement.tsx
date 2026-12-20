@@ -3514,7 +3514,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                     )}
                   </div>
                 </div>
-                <div className={embeddedDrafts ? 'overflow-x-auto' : 'flex-1 min-h-0 overflow-auto'}>
+                <div className={embeddedDrafts ? 'overflow-x-auto overflow-y-hidden' : 'flex-1 min-h-0 overflow-auto'}>
                   <table className="w-full table-fixed min-w-[1100px] text-sm">
                     <thead>
                       <tr className="sticky top-0 z-10 border-b border-dark-700 text-gray-300 text-sm uppercase tracking-wide bg-dark-800">
@@ -3557,6 +3557,7 @@ export const InvoiceManagement = forwardRef<any, InvoiceManagementProps>(({ onCr
                   onPageChange={section.onPageChange}
                   onPageSizeChange={section.onPageSizeChange}
                   label="facturen"
+                  sticky={!embeddedDrafts}
                 />
               </div>
             );
