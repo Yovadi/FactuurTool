@@ -28,4 +28,15 @@ assert.equal(embeddedSecondary.includes('max-h-[55%]'), true, 'embedded secondar
 assert.equal(embeddedSecondary.includes('flex-shrink-0'), true);
 assert.equal(embeddedSecondary.includes('overflow-hidden'), true, 'frame clips so the inner table scrolls');
 
+const pageScrollPrimary = invoiceSectionFrameClass(true, 12, { fitContent: true });
+assert.equal(pageScrollPrimary.includes('flex-1'), false, 'page-scroll primary list does not fill leftover height');
+assert.equal(pageScrollPrimary.includes('overflow-hidden'), false, 'page-scroll frame does not clip rows');
+assert.equal(pageScrollPrimary.includes('max-h-[40%]'), false);
+assert.equal(pageScrollPrimary.includes('max-h-[55%]'), false);
+
+const pageScrollSecondary = invoiceSectionFrameClass(false, 8, { fitContent: true, relaxSecondaryCap: true });
+assert.equal(pageScrollSecondary.includes('max-h-[55%]'), false, 'page-scroll secondary list is not percentage-capped');
+assert.equal(pageScrollSecondary.includes('overflow-hidden'), false);
+assert.equal(pageScrollSecondary.includes('flex-shrink-0'), false);
+
 console.log('invoiceSectionFrame.test.ts ok');

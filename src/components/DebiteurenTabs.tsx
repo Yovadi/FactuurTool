@@ -85,8 +85,8 @@ export function DebiteurenTabs({
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {activeTab === 'te-factureren' && (
-          <div className="h-full flex flex-col overflow-hidden gap-3">
-            <div className={`min-h-0 overflow-y-auto ${conceptsExpanded ? 'flex-shrink-0 max-h-[48%]' : 'flex-1'}`}>
+          <div className="h-full overflow-y-auto">
+            <div className="flex flex-col gap-3 pb-4">
               <InvoiceOverview
                 isActive={isActive && activeTab === 'te-factureren'}
                 focusMonth={focusMonth}
@@ -97,45 +97,45 @@ export function DebiteurenTabs({
                   void refreshDraftStats();
                 }}
               />
-            </div>
 
-            <div className={`flex flex-col min-h-0 ${conceptsExpanded ? 'flex-1' : 'flex-shrink-0'}`}>
-              <button
-                type="button"
-                onClick={() => setConceptsExpanded((open) => !open)}
-                className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-lg border border-dark-700 bg-dark-900 hover:bg-dark-800/80 transition-colors text-left"
-                aria-expanded={conceptsExpanded}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  {conceptsExpanded
-                    ? <ChevronDown size={16} className="text-gold-500 flex-shrink-0" />
-                    : <ChevronRight size={16} className="text-gold-500 flex-shrink-0" />}
-                  <span className="text-sm font-medium text-gray-100 truncate">
-                    {formatConceptStripLabel(draftStats)}
+              <div className="flex flex-col">
+                <button
+                  type="button"
+                  onClick={() => setConceptsExpanded((open) => !open)}
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-lg border border-dark-700 bg-dark-900 hover:bg-dark-800/80 transition-colors text-left"
+                  aria-expanded={conceptsExpanded}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {conceptsExpanded
+                      ? <ChevronDown size={16} className="text-gold-500 flex-shrink-0" />
+                      : <ChevronRight size={16} className="text-gold-500 flex-shrink-0" />}
+                    <span className="text-sm font-medium text-gray-100 truncate">
+                      {formatConceptStripLabel(draftStats)}
+                    </span>
+                    <span className="text-xs text-gray-500 hidden sm:inline truncate">
+                      · controleren en versturen
+                    </span>
+                  </div>
+                  <span className="text-xs font-medium text-gold-500 flex-shrink-0">
+                    {conceptsExpanded ? 'Inklappen' : 'Uitklappen'}
                   </span>
-                  <span className="text-xs text-gray-500 hidden sm:inline truncate">
-                    · controleren en versturen
-                  </span>
-                </div>
-                <span className="text-xs font-medium text-gold-500 flex-shrink-0">
-                  {conceptsExpanded ? 'Inklappen' : 'Uitklappen'}
-                </span>
-              </button>
+                </button>
 
-              {/* Mount only when expanded: avoids fixed overlays + keyboard reach while collapsed. */}
-              {conceptsExpanded && (
-                <div className="flex-1 min-h-0 overflow-hidden mt-2">
-                  <InvoiceManagement
-                    key={conceptsListKey}
-                    onCreateCreditNote={onCreateCreditNote}
-                    invoiceTypeFilter="all"
-                    hideOpenInvoices
-                    embeddedDrafts
-                    isActive={isActive && activeTab === 'te-factureren'}
-                    onDraftStatsChange={setDraftStats}
-                  />
-                </div>
-              )}
+                {/* Mount only when expanded: avoids fixed overlays + keyboard reach while collapsed. */}
+                {conceptsExpanded && (
+                  <div className="mt-2">
+                    <InvoiceManagement
+                      key={conceptsListKey}
+                      onCreateCreditNote={onCreateCreditNote}
+                      invoiceTypeFilter="all"
+                      hideOpenInvoices
+                      embeddedDrafts
+                      isActive={isActive && activeTab === 'te-factureren'}
+                      onDraftStatsChange={setDraftStats}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}

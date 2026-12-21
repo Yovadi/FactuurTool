@@ -8,6 +8,8 @@ type PaginationProps = {
   onPageSizeChange: (size: number) => void;
   pageSizeOptions?: number[];
   label?: string;
+  /** Pin to the nearest overflow container. Off for page-scroll lists so the bar stays with its table. */
+  sticky?: boolean;
 };
 
 export function Pagination({
@@ -17,7 +19,8 @@ export function Pagination({
   onPageChange,
   onPageSizeChange,
   pageSizeOptions = [10, 25, 50, 100],
-  label = 'items'
+  label = 'items',
+  sticky = true
 }: PaginationProps) {
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const startItem = totalItems === 0 ? 0 : (currentPage - 1) * pageSize + 1;
@@ -56,7 +59,7 @@ export function Pagination({
   if (totalItems <= pageSizeOptions[0]) return null;
 
   return (
-    <div className="flex items-center justify-between px-4 py-3 border-t border-dark-700 bg-dark-800 flex-shrink-0 sticky bottom-0 z-20">
+    <div className={`flex items-center justify-between px-4 py-3 border-t border-dark-700 bg-dark-800 flex-shrink-0 ${sticky ? 'sticky bottom-0 z-20' : ''}`}>
       <div className="text-sm text-gray-400">
         Toon {startItem} tot {endItem} van {totalItems} {label}
       </div>

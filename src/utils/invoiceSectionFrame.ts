@@ -2,12 +2,15 @@
 export function invoiceSectionFrameClass(
   grow: boolean,
   itemCount: number,
-  opts?: { relaxSecondaryCap?: boolean },
+  opts?: { relaxSecondaryCap?: boolean; fitContent?: boolean },
 ): string {
+  // Page-scroll layouts (Te factureren Concepten) size to their rows so the
+  // workspace can scroll. Pane layouts keep a max-height so tables scroll
+  // inside overflow-hidden parents instead of clipping pagination.
+  if (opts?.fitContent) {
+    return 'bg-dark-900 rounded-lg shadow-sm border border-dark-700 flex flex-col';
+  }
   const stretch = grow && itemCount > 0;
-  // Secondary lists need a max-height so they scroll inside overflow-hidden parents instead of
-  // growing unbounded and clipping pagination. Embedded Concepten uses a taller cap so Externe
-  // stays readable without starving Concept Facturen.
   let secondaryCap = '';
   if (!grow) {
     secondaryCap = opts?.relaxSecondaryCap ? 'max-h-[55%]' : 'max-h-[40%]';
